@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "collateralized_lending",
+  "project_id": "928fce4c-3ce1-4734-af23-0ac0e77210dd"
+}
