@@ -1,0 +1,3 @@
+# Use Token-2022 for collateral and classic SPL Token for payments
+
+Mock SPCX uses Token-2022 with six decimals, while USDC and the informational receipts use classic SPL Token. Using classic SPL Token for all assets would miss the intended collateral token program; applying Token-2022 to payments and receipts would introduce unnecessary compatibility work. Pin each mint's token program identity at market initialization, derive recipient ATAs with that identity, and reject substituted program accounts. This is program selection for three distinct mints, not wrapping or converting tokens between programs.

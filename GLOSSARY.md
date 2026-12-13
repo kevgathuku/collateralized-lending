@@ -26,3 +26,25 @@ The final instant at which the borrower may repay a **Loan**; default becomes el
 
 **Market pause**:
 A suspension of new requests, acceptance and funding that preserves drawdown of existing funded commitments, subject to their existing eligibility conditions.
+
+**Market**:
+The lending venue that defines the supported collateral and lending assets and governs its **Loans**.
+
+**Loan vault**:
+Collateral or lending assets held exclusively for one **Loan**, separate from every other loan's assets.
+_Avoid_: Shared pool
+
+**Bootstrap admin**:
+The designated party authorized to establish the **Market** before its operating administrator has been recorded.
+
+**Payout account**:
+The recipient's canonical token account for the asset being returned or paid under a **Loan**.
+
+**Protocol treasury**:
+The destination fixed for a **Market** to receive its allocated protocol fees.
+
+**Rent payer**:
+The party that funds the creation of a loan record or **Loan vault** and receives its recoverable rent when that account is closed.
+
+**Mock SPCX**:
+A devnet test representation of SPCX used to exercise the **Loan** lifecycle. It is not backed by the underlying asset and does not establish compatibility with actual SPCX issuer controls.
