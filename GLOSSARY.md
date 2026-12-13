@@ -48,3 +48,29 @@ The party that funds the creation of a loan record or **Loan vault** and receive
 
 **Mock SPCX**:
 A devnet test representation of SPCX used to exercise the **Loan** lifecycle. It is not backed by the underlying asset and does not establish compatibility with actual SPCX issuer controls.
+
+**Mock USDC**:
+A devnet payment asset used to fund and settle **Loans** during testing. It represents no real USDC value or redemption right.
+
+**Term interest rate**:
+The agreed percentage of principal charged as lender interest for the whole **Loan** duration. It is not an annualized rate and is not reduced by early repayment.
+_Avoid_: APR, annual interest rate
+
+**Test price feed**:
+A controlled source of collateral prices used to exercise valuation and oracle-health behavior during devnet testing.
+
+**Test swap venue**:
+A funded devnet exchange of **Mock SPCX** for **Mock USDC**, used to exercise actual collateral sales and settlement failures.
+
+**Volatility buffer**:
+The agreed valuation discount applied to the quoted collateral value before calculating a **Loan**'s borrowing limit.
+
+**Maximum LTV**:
+The **Market**'s maximum ratio of principal to collateral value after the **Volatility buffer** is applied.
+_Avoid_: LTV tier
+
+**Accepted terms**:
+The exact principal, collateral, interest, fee, duration and repayment obligation confirmed by the borrower for a **Loan**.
+
+**Unexpected vault deposit**:
+Configured assets received by a **Loan vault** outside its contractual transfers. These do not increase the parties' loan entitlements and become gifts to the borrower after financial resolution.
