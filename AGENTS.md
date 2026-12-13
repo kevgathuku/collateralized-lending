@@ -1,3 +1,33 @@
+## Requirement-driven implementation: tests first
+
+This rule is mandatory for all code implementing requirements or instructions in
+`spec/Program_Specification.md`, including shared domain logic and helpers.
+
+1. Before writing an instruction or changing its implementation, identify every
+   requirement it implements and write the corresponding tests first. Name tests
+   after their requirement IDs and observable behavior, for example
+   `req_16_refuses_drawdown_without_secured_collateral`.
+2. Run those tests before writing the implementation and verify that they fail
+   because the required behavior is absent or incorrect. A compilation error,
+   broken fixture, or environment failure does not establish this failing step.
+3. Implement the behavior, then run the requirement tests until they pass. Keep
+   the tests as regression coverage; do not weaken them to accommodate the code.
+4. Requirements classified as **Rule** must have requirement-named fuzz/property
+   tests that generate random sequences of instructions. Check every
+   rule after each attempted instruction, including rejected instructions; verify
+   that failures leave program state and token balances unchanged. Preserve failing
+   seeds or traces so failures can be reproduced.
+5. Maintain traceability in both directions: every test identifies the requirement
+   or requirements it verifies, and every implemented requirement has tests. A
+   test with no requirement, or a requirement with no test, is a specification
+   gap. Resolve the gap in the specification and tests before claiming the
+   affected requirement is implemented.
+
+For each implementation handoff, report the requirement IDs, test names and
+commands, observed failures before implementation, passing results afterward,
+and the Rule fuzz coverage exercised. Passing example tests alone does not
+satisfy a Rule requirement's sequence-fuzzing obligation.
+
 <!-- graft:start -->
 ## Graft — repo context graph
 
