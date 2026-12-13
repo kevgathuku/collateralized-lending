@@ -25,7 +25,7 @@ Out of Scope:
 - Long loan terms are not supported \- all loans have a specified duration  
 - No price-triggered liquidations before maturity of the loans. The lenders assume the risk of collateral falling in value  
 - The protocol does not take the risk of the loans. The lenders take the risk and they are compensated for the risk by the interest rate charged on the loan  
-- Secondary market trading for the lenders’ receipt tokens  
+- A secondary market trading feature for receipt tokens; ordinary token transfers remain allowed and convey no financial rights  
 - Multiple collateral assets. To prove the idea, we will focus only on SPCX as the collateral asset
 
 ### Actors
@@ -62,15 +62,16 @@ Out of Scope:
 | UC-04 | Cancel unfunded loan | Borrower | Cancel an unfunded loan request and recover the deposited collateral |
 | UC-05 | Fund loan | Lender | Select and accept a loan offer, transfer USDC to the on-chain escrow and receive a receipt token |
 | UC-06 | Draw down loan | Borrower | Transfer the USDC from the on-chain escrow to their wallet |
-| UC-07 | Repay loan | Borrower | Repay the principal, interest and protocol fees on maturity and recover the collateral |
-| UC-08 | Claim Repayment | Lender | Redeem the lender receipt token for the repaid principal and lender interest |
-| UC-09 | Liquidate collateral on unpaid loan | Protocol Operator | Trigger sale of held collateral and deposit recovered USDC into the settlement vault |
-| UC-10 | Claim Defaulted Loan | Lender | Redeem the lender receipt token for recovered USDC |
+| UC-07 | Repay loan | Borrower | Repay the full fixed principal, interest and fee while Active and at or before maturity; recover collateral and enter Repaid. |
+| UC-08 | Claim Repayment | Original lender | Sign to claim recorded principal and interest once; receipt possession or burning is not required. |
+| UC-09 | Liquidate collateral on unpaid loan | Anyone marks default; lender executes sale | Mark overdue Active loan Defaulted; sell collateral into configured USDC and enter Liquidated. |
+| UC-10 | Claim Defaulted Loan | Original lender | Sign to claim positive recorded recovery independently of borrower surplus; zero recovery is resolved automatically at liquidation. |
 | UC-11 | Configure Protocol | Protocol Operator | Initialise supported assets, maximum allowed Loan To Value (LTV), protocol fees |
 | UC-12 | Assess Collateral | Protocol Operator | Fetch oracle prices, assess collateral value and calculate the maximum eligible loan amount |
 | UC-13 | Refresh Collateral Prices | Protocol Operator | Refresh oracle prices to ensure valid loan quotes |
-| UC-14 | Refund Undrawn Loan | Borrower / Lender | Refund undrawn loans, returning the collateral to borrower and the funded loan amount to the lender |
-| UC-15 | Claim Surplus | Borrower | Refund the borrower with any surplus proceeds from a liquidation of an unpaid loan |
+| UC-14 | Refund Undrawn Loan | Borrower / Original lender | Either party signs alone after the deadline; principal returns to original lender and collateral to borrower, atomically extinguishing the financial entitlement. |
+| UC-15 | Claim Surplus | Borrower | Claim recorded liquidation surplus once, with no expiry and independently of lender recovery. |
+| UC-16 | Close resolved accounts | Anyone | Close eligible accounts and empty vaults; return rent to recorded account payers. |
 
 ### Requirements
 
@@ -80,22 +81,30 @@ Out of Scope:
 | REQ-14 Behaviour | When the program evaluates the loan request, it shall limit the quote to the maximum LTV configured | UC-01, UC-02, UC-12 | Given a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10% and a max LTV of 50% the program shall generate a loan quote of \$5,625 |
 | REQ-15 Access | The program shall only allow the original borrower to cancel and redeem the collateral for an unfunded loan | UC-04 | Given Borrower A with a deposited collateral of 100 SPCX, when Borrower B tries to redeem the collateral, the request is refused and no collateral moves |
 | REQ-16 Refusal | The program shall only allow drawing down on loans with the collateral secured | UC-06 | Given no collateral is deposited, the program shall not allow drawing down  |
-| REQ-17 Behaviour | When a loan is funded, the program shall mint a lender receipt token to the lender | UC-05 | Given the lender accepts a loan quote and transfers the loan amount to the program, then the program shall mint a loan receipt token to the lender |
+| REQ-17 Behaviour | Successful funding records the original lender immutably and issues its informational receipt token. | UC-05 | Funding and receipt issuance succeed atomically. Receipt transfers do not change the recorded lender or any financial entitlement. |
 | REQ-18 Behaviour | When a borrower repays a loan, the program shall split the proceeds to the principal amount, interest, protocol fee and release the collateral | UC-07 | Given the borrower repays the loan, the funds shall be used to repay the principal, interest and fees then release the collateral to the borrower |
-| REQ-19 Access | The program shall only allow the lender receipt token holder to claim the repayment proceeds, and burn the note | UC-08 | Given the loan has been repaid, the program shall allow only the lender holding the lender receipt token to claim the principal and interest |
-| REQ-20 Behaviour | The program shall only consider a loan to be in default when the repayment period has lapsed without repayment | UC-09 | Given a funded loan reaches the maturity date and time without payment, the loan shall enter the defaulted state, allowing seizure and sale of the collateral |
-| REQ-21 Behaviour | The program shall close the loan amount on loan repayment | UC-07 | Given a loan is successfully repaid, the program shall close the loan amount |
+| REQ-19 Access | Only the recorded original lender may sign to claim an unclaimed repayment entitlement. Payment and consumption of the entitlement are atomic; receipt possession and burning are not required. | UC-08 | Wrong signer fails with Unauthorized even if holding the receipt; original lender can claim without it; repeat claim fails. |
+| REQ-20 Behaviour | Anyone may mark an unpaid Active loan Defaulted only when on-chain Unix time is strictly greater than maturity. | UC-09 | At maturity default fails; one second after it succeeds; failed marking moves no assets; Repaid loans cannot default. |
+| REQ-21 Behaviour | Successful repayment transitions Active to Repaid atomically, releases collateral, and preserves the account for lender claims. Account closure is a separate action. | UC-07, UC-08, UC-16 | Repaid rejects further repayment, drawdown and default; claim_repay remains available. |
 | REQ-22 Behaviour | The program shall only allow accepting loan requests when configured by an admin with the program parameters  | UC-11 | When the program is configured with the Max LTV, volatility buffer, oracle feed and accepted collateral, fee, then it can allow loan requests |
 | REQ-23 Access | The program shall only allow the admin to update market parameters | UC-11 | When the program is already initialized, it shall only allow the admin to update the market params \- oracle feed, Max LTV params, fee, volatility buffer |
 | REQ-24 Access | The program shall only allow the borrower who has deposited the collateral to draw down the loan | UC-06 | When the request is valid and the oracle is not stale and the loan is funded, the program shall allow the borrower to draw down the loan |
-| REQ-25 Behaviour | The program shall allow funded but undrawn amounts to be recovered, with the collateral being sent back to the borrower and the undrawn loan amount to be sent back to the lender | UC-14 | When the loan request is accepted and the lender has funded the loan but the loan is not drawn down after the configured drawdown window, the program shall allow refunding the undrawn amount and collateral  |
-| REQ-26 Behaviour | On collateral sale after a default, the program shall allow any remaining surplus to be claimed by the borrower | UC-15 | When a loan is defaulted and the collateral sold and all fees and interest paid, the program shall allow the borrower to claim any remaining surplus within a defined window |
+| REQ-25 Behaviour | At or after the 24-hour drawdown deadline, borrower or original lender may independently refund an undrawn Funded loan: principal to original lender, collateral to borrower, entitlement extinguished, state Refunded. | UC-14 | Either party succeeds without the other signing or presenting a receipt; before deadline fails; repeat refund fails. No interest or fee is charged. |
+| REQ-26 Behaviour | In Liquidated, borrower may claim recorded surplus once, with no expiry and in either claim order. | UC-15 | Lender claiming first cannot block surplus. Zero surplus is resolved automatically. Last resolved obligation permits Settled. |
 | REQ-27 Rule | The program shall only allow loan quoting when the oracle is available and healthy | UC-01, UC-02, UC-03, UC-05, UC-06, UC-12, UC-13 | Given the oracle is unavailable or stale, the program shall not generate an invalid loan quote, allow funding or drawdown of loans |
-
 | REQ-28 Rule | Initialization and parameter updates shall reject invalid or incomplete configuration using the validation contract below. | UC-11 | Boundary values pass only within specified bounds; invalid input leaves configuration unchanged. |
-| REQ-29 Rule | Every instruction shall validate its authorization, accounts, inputs, and allowed state; unsuccessful instructions shall leave program state and token balances unchanged. Consumed claims and completed transitions cannot execute twice. | UC-01 through UC-15, where applicable | Wrong signer/account/mint, invalid state, arithmetic failure, insufficient funds, or failed CPI rejects atomically. Repeated successful transfers or claims cannot pay twice. |
-| REQ-30 Behaviour | Default settlement shall sell collateral and record actual recovered USDC; a sale below the transaction's minimum proceeds shall fail atomically. | UC-09 | A failed swap or proceeds below minimum leaves collateral and loan state unchanged; successful sale records actual proceeds once. Allocation policy remains pending. |
-| REQ-31 Access | Only the holder of the loan's valid receipt may claim recorded lender recovery after default settlement; successful claim burns the receipt and consumes the entitlement. | UC-10 | Wrong receipt or unsettled loan fails; successful claim pays recorded recovery once; repeat claim fails. |
+| REQ-29 Rule | Every instruction shall validate its authorization, accounts, inputs, and allowed state; unsuccessful instructions shall leave program state and token balances unchanged. Consumed claims and completed transitions cannot execute twice. | UC-01 through UC-16, where applicable | Wrong signer/account/mint, invalid state, arithmetic failure, insufficient funds, or failed CPI rejects atomically. Repeated successful transfers or claims cannot pay twice. |
+| REQ-30 Behaviour | Sale from Defaulted records actual USDC proceeds and allocates lender principal, lender interest, protocol fee, then borrower surplus; successful sale enters Liquidated. | UC-09 | Failed swap or proceeds below min_proceeds leaves Defaulted and assets unchanged. Successful sale cannot repeat; allocations sum to actual proceeds. |
+| REQ-31 Access | In Liquidated, only the original lender may sign to claim positive recorded recovery once, independently of borrower surplus and with no expiry. Zero recovery is resolved automatically during liquidation. | UC-10 | Transferred receipt grants no claim; destroyed receipt cannot block payment. Zero recovery needs neither signature nor burn. Last resolved obligation permits Settled. |
+| REQ-36 Rule | Every state-changing instruction validates current request/loan state against the transition table. | UC-01 through UC-16 | Any request/loan lifecycle transition absent from the table fails atomically with InvalidState. Market configuration and oracle updates follow their own validation contracts. |
+| REQ-37 Behaviour | Successful drawdown alone activates a Funded loan and sets maturity to drawn_at + duration_seconds. | UC-06 | Failed USDC transfer leaves Funded and maturity unset; successful drawdown enters Active. |
+| REQ-38 Rule | Drawdown occurs at most once, strictly before its deadline. | UC-06, UC-14 | Before deadline succeeds once; at or after deadline fails; refund is eligible at equality. |
+| REQ-39 Rule | Active loans never return to origination states or enter Cancelled/Refunded. | UC-06, UC-07, UC-09 | Attempts to fund, cancel, or refund an Active loan fail. |
+| REQ-40 Rule | Repayment and default settlement are mutually exclusive. Repayment requires Active and now <= maturity; default marking requires Active and now > maturity; sale requires Defaulted. | UC-07, UC-09 | At maturity only repayment is eligible; after maturity repayment fails even before mark_default executes. |
+| REQ-41 Rule | Cancelled, Refunded and Settled records cannot reopen. Claims in Repaid/Liquidated do not resume borrowing. | UC-04, UC-08, UC-10, UC-14, UC-15 | Repeated terminal transitions fail; independent outstanding claims remain executable. |
+| REQ-42 Rule | Close accounts only after financial entitlements, fees, collateral and vault assets are resolved; empty vaults before closing; return rent to recorded payer of each account. Receipt possession, supply or burning cannot block closure. | UC-16 | Outstanding entitlement or vault asset blocks closure. Surviving informational receipts do not. Caller cannot redirect rent or assets. |
+
+| REQ-43 Rule | Receipts are transferable informational tokens, not bearer claims; transfer or destruction cannot change entitlement, refund eligibility or account closure. | UC-05, UC-08, UC-10, UC-14, UC-16 | A recipient of a transferred receipt cannot claim; the original lender remains eligible without a receipt. No secondary trading feature is provided. |
 
 #### Validation and failure contract
 
@@ -107,18 +116,52 @@ The rules below distinguish specified bounds from policy decisions still needed.
 | :---- | :---- | :---- | :---- |
 | V-01 | Market configuration | LTV, fee, and volatility buffer are expressed in bps and must be within 0–10,000 inclusive; values above 10,000 fail with `InvalidParams`. Required mints/feed must identify the supported assets and provider. Reject duplicate initialization. **Pending:** stricter business bounds, scalar max LTV versus `ltv_tiers`, and configuration fields/arguments for the remaining limits. | IX-01, IX-02; REQ-22, REQ-28 |
 | V-02 | Amounts and arithmetic | Zero collateral or principal fails with `InvalidAmount`; principal above the configured cap or calculated LTV cap fails with `LtvExceeded`. Check decimal conversion, multiplication, division, and sums for overflow. **Pending:** rounding direction and supported decimal ranges. | IX-04, IX-05, IX-08; REQ-13, REQ-14, REQ-29 |
-| V-03 | Duration and interest | Reject duration outside configured inclusive minimum/maximum with `InvalidDuration`; reject interest outside configured bounds with `InvalidInterestRate`. **Pending:** duration units and limits, rate basis and limits, origination rate argument, and interest rounding. Bps notation alone does not impose a 100% interest ceiling. | IX-04, IX-05, IX-08; REQ-29 |
-| V-04 | Expiry and drawdown | Expired requests cannot be accepted/funded. Drawn loans cannot be refunded as undrawn; repeated drawdown/refund fails with `InvalidState`. **Pending:** request expiry, clock unit, deadline origin, and equality boundary for drawdown/refund. Acceptance cases must cover immediately before, at, and after each deadline. | IX-05, IX-08, IX-09, IX-10; REQ-24, REQ-25, REQ-29 |
+| V-03 | Duration and interest | Duration is positive and in seconds, within configured inclusive bounds. Full fixed-term interest and fee apply even to early repayment. **Pending:** duration limits, rate basis and limits, origination rate argument, and rounding. | IX-04, IX-05, IX-08; REQ-29 |
+| V-04 | Expiry and drawdown | Accepted offer expires 604,800 seconds after acceptance; funding requires now < funding_deadline. Drawdown requires Funded and now < funded_at + 86,400. Refund requires Funded and now >= draw_deadline. Check one second before, at and after deadlines. | IX-05, IX-08, IX-09, IX-10; REQ-24, REQ-25, REQ-38 |
 | V-05 | Oracle health | Reject missing data with `OracleUnavailable`, invalid feed/price/encoding with `OracleInvalid`, and data older than the permitted age with `OracleStale`. Do not trust cached Fresh status without checking observation age. **Pending:** provider verification, maximum age, confidence threshold, decimals, future-time tolerance, and whether a failed refresh records health or simply rejects. Check exact freshness boundary as well as either side. | IX-04, IX-05, IX-06, IX-08, IX-09; REQ-27 |
-| V-06 | Paused/uninitialized market | Reject new origination when market is unavailable with `MarketUnavailable`. **Pending:** explicit pause matrix for every instruction, including drawdown, refresh, repayment, refund, default settlement, and claims. Do not infer this matrix from the boolean field. | IX-01 through IX-15 as applicable; REQ-22, REQ-23, REQ-29 |
-| V-07 | Repayment and repeated calls | Repayment must cover the recorded principal, interest, and fee before releasing collateral. Repaid loan cannot be repaid or defaulted again; lender claims remain available. **Pending:** early/late repayment, exact maturity boundary, excess payment handling, and whether 'close' means state transition or account closure. Loan account cannot be closed while claims depend on it. | IX-11, IX-12; REQ-18, REQ-19, REQ-21 |
-| V-08 | Default eligibility and sale | Reject premature default with `LoanNotMatured`, repaid/settled loans with `InvalidState`, and sale proceeds below `min_proceeds` with `InsufficientProceeds`. **Pending:** maturity equality boundary, permitted settlement signer (UC-09 operator versus IX-13 lender), allowed route and slippage policy, and oracle requirements during sale. | IX-13; REQ-20, REQ-30 |
-| V-09 | Claims and receipts | Validate receipt mint/loan association and holder authority; reject invalid receipt with `InvalidReceipt`, duplicate claim with `AlreadyClaimed`, and claim before repayment/settlement with `InvalidState`. Surplus requires the recorded borrower and positive unclaimed surplus; use `Unauthorized` or `NoSurplus` otherwise. **Pending:** receipt amount/transferability, recovery allocation, surplus window and equality boundary, and disposition after expiry. | IX-12, IX-14, IX-15; REQ-19, REQ-26, REQ-31 |
-| V-10 | Terms and custody | Funding/drawdown must reject differing expected terms with `TermsMismatch`; drawdown with absent/insufficient escrowed collateral fails with `CollateralNotSecured`. Validate vault/mint/authority and recorded recipient on every asset movement. **Pending:** terms snapshot/version, lifecycle transitions, and custody account design. | IX-05, IX-07 through IX-15; REQ-16, REQ-24, REQ-29 |
+| V-06 | Pause | Pause blocks IX-04, IX-05 and IX-08 only. Drawdown, cancellation, refund, repayment, refresh, default, claims and cleanup remain available subject to their own guards. Uninitialized market fails operational instructions. | IX-01 through IX-17; REQ-22, REQ-23, REQ-29 |
+| V-07 | Repayment | Require Active and now <= maturity; transfer exactly principal + fixed interest + fee; no partial repayment or excess debit. Before/on maturity allowed; after maturity returns RepaymentExpired. Full payment and collateral release are atomic. Enter Repaid and retain claim records. | IX-11, IX-12; REQ-18, REQ-21, REQ-40 |
+| V-08 | Default and sale | Permissionless mark_default requires Active and now > maturity. Lender sale requires Defaulted; sale failure preserves Defaulted. Default marking never transfers assets. **Pending:** permitted swap route, enforced slippage/minimum-proceeds policy and liquidation oracle policy. | IX-13, IX-16; REQ-20, REQ-30, REQ-40 |
+| V-09 | Claims and refunds | Repayment requires Repaid and original-lender signature; positive recovery requires Liquidated and original-lender signature; surplus requires recorded borrower signature. Enforce independent resolution flags with no expiry. Zero recovery/surplus resolves automatically during liquidation. Expired undrawn refund requires either borrower or original lender, never both. No financial operation requires receipt possession or burn. | IX-10, IX-12, IX-14, IX-15; REQ-19, REQ-25, REQ-26, REQ-31, REQ-43 |
+| V-10 | Terms and custody | Funding/drawdown must reject differing expected terms with `TermsMismatch`; drawdown with absent/insufficient escrowed collateral fails with `CollateralNotSecured`. Validate vault/mint/authority and recorded recipient on every asset movement. **Pending:** terms snapshot/version encoding and detailed custody account design. Accepted principal, collateral, fixed interest, fee and duration cannot be changed by later market updates. | IX-05, IX-07 through IX-15; REQ-16, REQ-24, REQ-29 |
 
 REQ-27 maps to quoting, funding, and drawdown as stated in its acceptance criterion. Its original UC-09 reference did not specify a liquidation oracle rule; that decision is tracked in V-08.
 
 UC-02 is an off-chain review of the quote and loan terms; it has no separate transaction handler. The mappings below identify the handlers supplying and validating that information. Existing account and CPI lists remain incomplete and must be reconciled in the lifecycle/custody work before implementation.
+
+### State machine and devnet defaults
+
+REQ-36 through REQ-42 govern all lifecycle handlers below in addition to their listed requirements.
+
+All time guards use `Clock.unix_timestamp` in seconds. Use checked timestamp addition; timestamps are chain time, not a client-provided clock. Accepted principal, collateral, fixed interest, fee and duration are immutable and stored on the loan with its deadlines. The initial version uses a fixed 604,800-second funding window and an 86,400-second drawdown window; admin changes cannot alter existing loan deadlines. Open requests are drafts without an automatic time expiry; the borrower may cancel them. Acceptance atomically marks the request Accepted, creates its one associated Loan in Accepted, and escrows collateral. An accepted request is consumed and cannot create another loan.
+
+| Current lifecycle state / record | Instruction | Guard and atomic result |
+| :---- | :---- | :---- |
+| No request | create_request | Create Open request. |
+| Open request | accept_and_deposit | Borrower accepts terms and secures collateral; create Accepted loan; funding_deadline = now + 604,800. |
+| Open request | close_request | Borrower cancels draft; no collateral transfer required. |
+| Accepted loan | close_request | Borrower cancels unfunded offer at any time, including after funding expiry; return collateral and mark associated request/loan Cancelled. |
+| Accepted loan | fund_loan | now < funding_deadline; transfer principal and issue receipt; enter Funded and set funded_at = now, draw_deadline = now + 86,400. |
+| Funded | draw_down | now < draw_deadline; transfer principal; set drawn_at = now and maturity = now + duration_seconds; enter Active. |
+| Funded | refund_expired | now >= draw_deadline; either borrower or original lender signs alone; return principal to original lender and collateral to borrower; extinguish entitlement atomically; enter Refunded. |
+| Active | repay | now <= maturity; transfer full fixed repayment, pay protocol fee and return collateral; enter Repaid. |
+| Active | mark_default | now > maturity; permissionless state update to Defaulted; no token transfer. |
+| Defaulted | settle_default | Original lender executes validated full collateral sale; record proceeds and losses, allocate entitlements, resolve zero entitlements and pay allocated fee atomically. Enter Liquidated if claims remain, otherwise Settled. Failed sale stays Defaulted. |
+| Repaid | claim_repay | Original lender signs; pay its recorded entitlement and consume it atomically; enter Settled when all obligations resolved. No receipt needed. |
+| Liquidated | claim_proceeds / claim_surplus | Resolve caller's entitlement once; remain Liquidated until lender, borrower and fee obligations are resolved, then enter Settled. Either claim order works. |
+| Cancelled / Refunded / Settled | close_resolved | Permissionless closure only after all entitlements and assets are resolved; close empty vaults and records, refund rent to each recorded payer. An Accepted request may close together with its terminal associated loan; it cannot close independently while that loan is live. |
+
+Cancelled, Refunded and Settled cannot reopen. Claims never expire. The original lender is the immutable funding signer recorded on the loan; receipt transfers or destruction never change the creditor. Only that lender signs positive lender claims; destinations must be USDC accounts owned by that lender. Borrower claims require the recorded borrower. Each payment atomically marks its entitlement resolved, independently of the other party. Surviving receipts convey no financial rights, including after loan closure, and cannot authorize creation or reopening of any obligation.
+
+Zero lender recovery and zero borrower surplus are marked resolved automatically during liquidation without signatures or transfers. Receipt possession and burning are never financial preconditions; optional holder-authorized burning is independent token cleanup and cannot be required by a claim, refund or closure transaction. Lost receipts cannot lock funds. Inaccessible wallets with positive entitlements still keep accounts open; no administrative claim recovery, confiscation or expiry is provided.
+
+On repayment, set lender_entitlement = principal + interest, lender_resolved = false and surplus = 0 with surplus_resolved = true; fee and collateral disposition complete in the repayment transaction. On undrawn refund, mark financial entitlements resolved only after returning both assets; receipt state is irrelevant. On liquidation, set each resolution flag from its allocated entitlement (zero means resolved); successful claims atomically consume their recorded entitlement using the corresponding flag.
+
+For sale proceeds S, allocate sequentially: principal_paid = min(S, principal); interest_paid = min(S − principal_paid, interest); fee_paid = min(S − principal_paid − interest_paid, fee); surplus = S − principal_paid − interest_paid − fee_paid. Store lender recovery as principal_paid + interest_paid. Record principal_loss = principal − principal_paid and interest_loss = interest − interest_paid. Unrecovered debt is lender loss, not an outstanding claim against protocol funds. If all entitlements are zero/resolved and fee/collateral disposition is complete, enter Settled in the same sale transaction without a separate empty-claim call. No additional interest or late fee accrues. Pay fee_paid to treasury in the sale transaction; failed treasury transfer rolls the sale back.
+
+Settled describes financial completion, not account deletion. Account cleanup requires zero vault balances, resolved collateral, paid fees and resolved lender/borrower entitlements; receipt supply and receipt token accounts are excluded from loan closure conditions. Unexpected vault deposits block closure until their disposition is specified; cleanup cannot redirect them. Loan/request identifiers must not be reused to reopen a closed obligation. Account rent payer is recorded per created account, including vaults.
+
+The confirmed pause and maturity boundaries retain the approved defaults: funded drawdown remains available during a pause subject to oracle, collateral and deadline checks; repayment is allowed at maturity and default only afterward. See [the glossary](../GLOSSARY.md), [funded drawdown ADR](../docs/adr/0001-preserve-funded-drawdown-during-pause.md), and [original lender entitlement ADR](../docs/adr/0002-bind-entitlement-to-original-lender.md).
 
 ### Architecture
 
@@ -157,7 +200,7 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 
 **IX-04 · create\_request**
 
-* **ID and handler:** IX-04, create\_request(). Arguments: collateral\_units: u64, loan\_amount: u64, duration: u64  
+* **ID and handler:** IX-04, create\_request(). Arguments: collateral\_units: u64, loan\_amount: u64, duration_seconds: u64  
 * **Implements:** REQ-13, REQ-14, REQ-22, REQ-27, REQ-29  
 * **Use cases:** UC-01, UC-02, UC-12
 * **Signer:** borrower  
@@ -171,9 +214,10 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-05, accept\_and\_deposit(). Arguments: max\_loan: u64  
 * **Implements:** REQ-13, REQ-14, REQ-27, REQ-29  
 * **Use cases:** UC-03, UC-12
+* **Transition:** Open request → Accepted loan; atomic collateral deposit and terms acceptance.
 * **Signer:** borrower  
 * **Accounts:** borrower (signer); request PDA (seeds \[b"request", market, borrower, request\_id\], mutable), market  
-* **CPIs:** None  
+* **CPIs:** transfer_checked (borrower collateral account → loan collateral vault). Accounts additionally require associated loan/request, borrower collateral account, vault, collateral mint, vault PDA authority, token and system programs.  
 * **Errors:** Unauthorized, InvalidState, RequestExpired, InvalidAmount, LtvExceeded, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
 * **Off-chain:** UI shows computed terms for borrower confirmation before signing.
 
@@ -193,28 +237,31 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-07, close\_request(). Arguments: none  
 * **Implements:** REQ-15  
 * **Use cases:** UC-04
+* **Transition:** Open → Cancelled, or Accepted loan → Cancelled with collateral return; never funded loans.
 * **Signer:** borrower  
 * **Accounts:** borrower (mutable); spcx\_mint  
-* **CPIs:** None  
+* **CPIs:** For accepted loan, transfer_checked (collateral vault → recorded borrower). Include associated request/loan, collateral vault, borrower collateral account, mint, PDA authority and token program. Draft cancellation has no token CPI.  
 * **Errors:** Unauthorized, InvalidState (funded or already cancelled); token CPI errors
 * **Off-chain:** UI removes the loan request from open requests
 
 **IX-08 · fund\_loan**
 
-* **ID and handler:** IX-08, fund\_loan(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
+* **ID and handler:** IX-08, fund\_loan(). Arguments: expected\_collateral: u64, expected_duration_seconds: u64, expected\_fee: u64  
 * **Implements:** REQ-17, REQ-27, REQ-29  
 * **Use cases:** UC-05
+* **Transition:** Accepted → Funded; funding_deadline guard; sets funded_at and draw_deadline.
 * **Signer:** lender  
-* **Accounts:** lender, loan(mutable), lender\_usdc\_ata(mutable), usdc\_vault(mutable), system\_program  
-* **CPIs:** transfer\_checked (lender \-\> usdc\_vault)  
+* **Accounts:** lender (signer), loan (mutable), lender USDC account, loan USDC vault, USDC mint, receipt mint and lender receipt account, receipt mint PDA authority, token and system programs. Receipt issuance constraints remain part of the detailed custody design.
+* **CPIs:** transfer_checked (funding lender → loan USDC vault) and receipt minting to the funding lender, atomically. Record original_lender from the funding signer; receipt token ownership never updates it.
 * **Errors:** InvalidState, RequestExpired, TermsMismatch, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
 * **Off-chain:** UI shows loan funded, notification sent to borrower
 
 **IX-09 · draw\_down**
 
-* **ID and handler:** IX-09, draw\_down(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
+* **ID and handler:** IX-09, draw\_down(). Arguments: expected\_collateral: u64, expected_duration_seconds: u64, expected\_fee: u64  
 * **Implements:** REQ-16, REQ-24, REQ-27, REQ-29  
 * **Use cases:** UC-06
+* **Transition:** Funded → Active; sets drawn_at and maturity only after successful drawdown.
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable), system\_program  
 * **CPIs:** transfer\_checked (vault \-\> borrower)  
@@ -226,9 +273,11 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-10, refund\_expired(). Arguments: none  
 * **Implements:** REQ-25, REQ-29  
 * **Use cases:** UC-14
-* **Signer:** borrower / lender  
-* **Accounts:** loan(mutable), usdc\_vault(mutable), lender\_usdc\_ata(mutable), system\_program  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, loan\_rent \-\> borrower, usdc\_vault \-\> lender)  
+* **Transition:** Funded → Refunded; return collateral/principal and extinguish recorded entitlement atomically.
+* **Signer:** Either recorded borrower or original lender; no co-signature required.
+* **Receipt policy:** No receipt account, holder signature or burn is required; surviving receipt has no financial rights.
+* **Accounts:** caller (signer), loan (mutable), loan USDC/collateral vaults, USDC/collateral mints, original lender USDC account, borrower collateral account, PDA authority and token program. Verify both destinations against recorded parties.
+* **CPIs:** transfer_checked (collateral vault → borrower, USDC vault → original lender); rent returned only by IX-17. No receipt CPI.
 * **Errors:** Unauthorized, InvalidState (drawn or already refunded), DrawdownWindowOpen; token CPI errors
 * **Off-chain:** UI shows loan refunded and collateral returned
 
@@ -237,10 +286,11 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-11, repay(). Arguments: none  
 * **Implements:** REQ-18, REQ-21, REQ-29  
 * **Use cases:** UC-07
+* **Transition:** Active → Repaid at or before maturity; full fixed repayment only.
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable), treasury\_ata(mutable),collateral\_vault(mutable), borrower\_collateral\_ata(mutable)  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** Unauthorized, InvalidState (including already repaid), InvalidRepaymentAmount; token CPI errors
+* **CPIs:** transfer_checked (borrower → USDC vault for principal + interest; borrower → treasury for fee; collateral vault → borrower). All succeed atomically.
+* **Errors:** Unauthorized, InvalidState (including already repaid), InvalidRepaymentAmount, RepaymentExpired; token CPI errors
 * **Off-chain:** UI shows exact repay amount including fees and interest
 
 **IX-12 · claim\_repay**
@@ -248,10 +298,11 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-12, claim\_repay(). Arguments: none  
 * **Implements:** REQ-19, REQ-29  
 * **Use cases:** UC-08
-* **Signer:** lender  
-* **Accounts:** lender, loan(mutable), usdc\_vault(mutable)  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** InvalidState, InvalidReceipt, AlreadyClaimed; token CPI errors
+* **Transition:** Repaid → Settled after payment consumes the lender entitlement and all obligations are resolved.
+* **Signer:** Recorded original lender.
+* **Accounts:** original lender (signer), loan (mutable), loan USDC vault, original lender USDC account, USDC mint, vault PDA authority and token program. No receipt account required.
+* **CPIs:** transfer_checked (loan USDC vault → original lender USDC account); atomically consume recorded entitlement. No receipt burn.
+* **Errors:** Unauthorized, InvalidState, AlreadyClaimed; token CPI errors
 * **Off-chain:** UI shows repayment amount including interest claimable by lender
 
 **IX-13 · settle\_default**
@@ -259,10 +310,11 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-13, settle\_default(). Arguments: min\_proceeds: u64  
 * **Implements:** REQ-20, REQ-30, REQ-29  
 * **Use cases:** UC-09
-* **Signer:** lender  
+* **Transition:** Defaulted → Liquidated after successful sale/allocation; directly to Settled if all entitlements are resolved. Automatically resolve zero entitlements and record losses.
+* **Signer:** Recorded original lender  
 * **Accounts:** lender, loan(mutable), usdc\_vault(mutable), collateral\_vault(mutable)  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** Unauthorized, InvalidState, LoanNotMatured, InsufficientProceeds; swap/token CPI errors. Authorization and oracle policy remain pending in V-08.
+* **CPIs:** Validated swap (collateral vault → configured USDC vault), then allocated fee → treasury. Include route accounts, configured mints, PDA authority, treasury and token programs; exact route constraints remain pending in V-08.
+* **Errors:** Unauthorized, InvalidState, LoanNotMatured, InsufficientProceeds; swap/token CPI errors. Liquidation oracle and swap route policy remain pending in V-08.
 * **Off-chain:** UI shows settlement result
 
 **IX-14 · claim\_proceeds**
@@ -270,10 +322,11 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-14, claim\_proceeds(). Arguments: none  
 * **Implements:** REQ-31, REQ-29  
 * **Use cases:** UC-10
-* **Signer:** lender  
-* **Accounts:** lender, loan(mutable), usdc\_vault(mutable), collateral\_vault(mutable)  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** InvalidState, InvalidReceipt, AlreadyClaimed; token CPI errors
+* **Transition:** Liquidated → Liquidated or Settled; atomically pay and resolve only the lender entitlement. Zero recovery was already resolved at sale.
+* **Signer:** Recorded original lender.
+* **Accounts:** original lender (signer), loan (mutable), loan USDC vault, original lender USDC account, USDC mint, vault PDA authority and token program. No receipt account required.
+* **CPIs:** transfer_checked (loan USDC vault → original lender USDC account); atomically consume recorded entitlement. No receipt burn.
+* **Errors:** Unauthorized, InvalidState, AlreadyClaimed; token CPI errors
 * **Off-chain:** UI shows settlement result
 
 **IX-15 · claim\_surplus**
@@ -281,11 +334,34 @@ UC-02 is an off-chain review of the quote and loan terms; it has no separate tra
 * **ID and handler:** IX-15, claim\_surplus(). Arguments: none  
 * **Implements:** REQ-26, REQ-29  
 * **Use cases:** UC-15
+* **Transition:** Liquidated → Liquidated or Settled; resolve borrower surplus only.
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable)  
-* **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** Unauthorized, InvalidState, NoSurplus, AlreadyClaimed, ClaimWindowExpired; token CPI errors
+* **CPIs:** transfer_checked (USDC vault → recorded borrower USDC account); include USDC mint, PDA authority and token program.
+* **Errors:** Unauthorized, InvalidState, NoSurplus, AlreadyClaimed; token CPI errors
 * **Off-chain:** UI shows settlement result
+
+**IX-16 · mark_default**
+
+* **ID and handler:** IX-16, mark_default(). Arguments: none
+* **Implements:** REQ-20, REQ-29, REQ-36, REQ-40
+* **Use cases:** UC-09
+* **Signer:** Anyone
+* **Accounts:** caller (signer), loan (mutable)
+* **Transition:** Active → Defaulted, only when Clock.unix_timestamp > maturity.
+* **CPIs:** None; no oracle or asset movement needed.
+* **Errors:** InvalidState, LoanNotMatured
+
+**IX-17 · close_resolved**
+
+* **ID and handler:** IX-17, close_resolved(). Arguments: none
+* **Implements:** REQ-29, REQ-41, REQ-42
+* **Use cases:** UC-16
+* **Signer:** Anyone
+* **Accounts:** caller, terminal request/loan and associated records, empty vaults, recorded rent recipients, PDA authority, token program. Validate each rent recipient against the corresponding recorded payer.
+* **Transition:** Delete only Cancelled, Refunded or Settled records satisfying closure invariant; no reopening or identifier reuse.
+* **CPIs:** Close empty token vaults to recorded payers; return program-account rent to recorded payers. No authority to redirect residual tokens. Receipt mint/token accounts are independent of this cleanup; outstanding receipt supply cannot block it.
+* **Errors:** InvalidState, OutstandingObligations, VaultNotEmpty, InvalidAccount
 
 ### Accounts
 
@@ -306,7 +382,8 @@ pub struct Market {
     pub last\_publish: i64,  
     pub request\_seq: u64,  
     pub loan\_seq: u64,  
-    pub drawdown\_window: u64,  
+    pub drawdown\_window\_seconds: u64, // Initial version: 86,400; accepted loan deadlines are snapshotted.
+    pub funding\_window\_seconds: u64, // Initial version: 604,800.  
     pub bump: u8,  
 }
 
@@ -316,26 +393,53 @@ pub struct LoanRequest {
     pub collateral\_amount: u64,  
     pub loan\_amount: u64,  
     pub interest\_rate\_bps: u16,  
-    pub duration\_slots: u64,  
-    pub expiry\_slot: u64,  
-    pub status: RequestStatus, // Open, Accepted, Cancelled, Expired  
+    pub duration\_seconds: u64,  
+    pub loan: Option<Pubkey>, // One accepted loan per request.
+    pub rent\_payer: Pubkey,  
+    pub status: RequestStatus, // Open, Accepted, Cancelled; expiry is a guard on Accepted loan funding.  
     pub bump: u8,  
 }
 
 pub struct Loan {  
     pub borrower: Pubkey,  
-    pub lender: Pubkey,     
+    pub original\_lender: Pubkey, // Immutable funding signer; unset/default until funding.     
     pub collateral\_amount: u64,  
     pub principal: u64,  
     pub interest: u64,  
     pub fee: u64,  
-    pub maturity\_slot: u64,  
-    pub draw\_deadline: u64,  
-    pub state: LoanState, // Accepted,Funded,Active,Repaid,Defaulted,Settled  
+    pub duration\_seconds: u64,
+    pub accepted\_at: i64,
+    pub funding\_deadline: i64,
+    pub funded\_at: Option<i64>,
+    pub drawn\_at: Option<i64>,
+    pub maturity: Option<i64>,  
+    pub draw\_deadline: Option<i64>,  
+    pub state: LoanState, // Accepted, Funded, Active, Repaid, Defaulted, Liquidated, Cancelled, Refunded, Settled  
+    pub request: Pubkey,
+    pub rent\_payer: Pubkey,
+    pub lender\_entitlement: u64, // Recorded amount; lender_resolved prevents duplicate payment.
+    pub lender\_resolved: bool,
+    pub surplus\_resolved: bool,
+    pub fee\_paid: u64, // Actual fee paid, including partial default recovery.
+    pub collateral\_resolved: bool,
+    pub principal\_loss: u64,
+    pub interest\_loss: u64,
     pub sale\_proceeds: u64,  
     pub surplus: u64,  // Remaining funds claimable by borrower after default and sale of collateral   
     pub bump: u8,  
 }
+
+Account fields above are a specification model, not final serialized layouts. Vault creation must also persist each vault rent payer. Loan/request linkage, receipt mint binding and vault identities require account constraints in the custody design.
+
+#### Acceptance scenarios for original-lender entitlement
+
+- Transfer the receipt to another wallet: that wallet cannot claim or initiate lender-only actions; the original lender still can.
+- Destroy or omit the receipt: original lender repayment/recovery claims still succeed with valid state and unclaimed entitlement.
+- After either original-lender claim succeeds, another claim fails without transferring funds, regardless of receipt balances.
+- Borrower alone refunds an expired undrawn loan while lender is offline; lender alone can trigger the same fixed-recipient outcome. The second attempt fails.
+- Liquidation with zero recovery records the loss and resolves the lender entitlement automatically; zero surplus also resolves automatically. If no obligations remain, enter Settled without an empty claim.
+- Close a financially resolved loan with a surviving receipt: closure succeeds if vault/account cleanup conditions pass. A positive unclaimed entitlement or unexpected vault balance still blocks closure.
+- Funded drawdown succeeds during pause if its other checks pass. At maturity repayment succeeds and default marking fails; strictly afterward the inverse applies.
 
 ### Red-team log
 
