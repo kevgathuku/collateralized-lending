@@ -1,10 +1,57 @@
 use anchor_lang::prelude::*;
 
+/// PDA seed for the versioned market record: `[b"market", market_id_le]`.
 #[constant]
-pub const COUNTER_SEED: &[u8] = b"counter";
+pub const MARKET_SEED: &[u8] = b"market";
+/// PDA seed for the market-owned price observation: `[b"oracle", market]`.
+#[constant]
+pub const ORACLE_SEED: &[u8] = b"oracle";
 
+/// On-chain schema versions; bump on any layout change.
 #[constant]
-pub const HELLO_WORLD_LAMPORTS: u64 = 1;
+pub const MARKET_SCHEMA_VERSION: u8 = 1;
+#[constant]
+pub const ORACLE_SCHEMA_VERSION: u8 = 1;
 
+/// Fixed devnet profile bounds live in [`crate::financial`] next to the
+/// math they constrain; this file holds only Anchor/wire-level constants.
+/// Initial mutable configuration applied at bootstrap.
 #[constant]
-pub const MAX_COUNT: u64 = 10;
+pub const INITIAL_FEE_BPS: u16 = 50;
+#[constant]
+pub const INITIAL_MAX_LTV_BPS: u16 = 5_000;
+#[constant]
+pub const INITIAL_VOLATILITY_BUFFER_BPS: u16 = 1_000;
+
+/// Fixed lifecycle windows in seconds.
+#[constant]
+pub const FUNDING_WINDOW_SECONDS: u64 = 604_800;
+#[constant]
+pub const DRAWDOWN_WINDOW_SECONDS: u64 = 86_400;
+
+/// Oracle health bounds: prices are quote units per whole collateral token.
+/// Plain const: the value exceeds what `#[constant]` can represent.
+pub const MAX_PRICE_UNITS: u64 = 1_000_000_000_000;
+#[constant]
+pub const INITIAL_PRICE_UNITS: u64 = 125_000_000;
+#[constant]
+pub const MAX_ORACLE_AGE_SECONDS: u64 = 300;
+#[constant]
+pub const MAX_CONFIDENCE_BPS: u16 = 100;
+/// Minimum liquidation ratio, basis points of unbuffered oracle value.
+#[constant]
+pub const LIQUIDATION_RATIO_BPS: u16 = 9_500;
+
+/// Both mock assets use six decimals.
+#[constant]
+pub const MINT_DECIMALS: u8 = 6;
+
+/// Canonical classic SPL Token program (Mock USDC, receipts).
+pub const CLASSIC_TOKEN_PROGRAM: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+/// Canonical Token-2022 program (Mock SPCX collateral).
+pub const TOKEN_2022_PROGRAM: Pubkey = pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+
+/// Deployment-authorized bootstrap identity, baked in at SBF build time from
+/// the `BOOTSTRAP_AUTHORITY` deployment-profile variable (see build.rs).
+/// Never supplied as an instruction argument.
+pub const BOOTSTRAP_AUTHORITY: Pubkey = Pubkey::from_str_const(env!("BOOTSTRAP_AUTHORITY"));

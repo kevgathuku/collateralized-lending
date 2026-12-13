@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 #[error_code]
 pub enum ErrorCode {
-    #[msg("Only the counter authority can update this counter")]
+    #[msg("Only the authorized admin can perform this action")]
     Unauthorized,
     #[msg("Counter has reached the maximum value")]
     CounterOverflow,
@@ -20,4 +20,17 @@ pub enum ErrorCode {
     TermsMismatch,
     #[msg("Arithmetic overflow")]
     ArithmeticError,
+    // Appended after the tei slice so existing numeric codes never shift.
+    #[msg("Market is already initialized")]
+    MarketAlreadyInitialized,
+    #[msg("Invalid mint")]
+    InvalidMint,
+    #[msg("Invalid token program")]
+    InvalidTokenProgram,
+    #[msg("Invalid venue")]
+    InvalidVenue,
+    #[msg("Invalid account")]
+    InvalidAccount,
+    #[msg("Invalid oracle observation")]
+    OracleInvalid,
 }

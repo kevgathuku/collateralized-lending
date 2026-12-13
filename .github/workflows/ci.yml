@@ -35,6 +35,15 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo +stable install --locked anchor-cli --version "$ANCHOR_VERSION"
 
+      - name: Generate ephemeral bootstrap identity
+        # The deployment profile bakes the bootstrap pubkey into the program
+        # at build time (see programs/collateralized-lending/build.rs); the
+        # keypair never leaves this job and is not tracked in source.
+        run: |
+          solana-keygen new --no-bip39-passphrase --silent --outfile /tmp/bootstrap.json --force
+          echo "BOOTSTRAP_AUTHORITY=$(solana-keygen pubkey /tmp/bootstrap.json)" >> "$GITHUB_ENV"
+          echo "BOOTSTRAP_KEYPAIR_PATH=/tmp/bootstrap.json" >> "$GITHUB_ENV"
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
