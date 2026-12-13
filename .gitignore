@@ -6,3 +6,6 @@ node_modules
 test-ledger
 .yarn
 .surfpool
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
