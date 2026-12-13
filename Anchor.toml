@@ -8,6 +8,7 @@ skip-lint = false
 
 [programs.localnet]
 collateralized_lending = "Dk4rqKtP5ArGcRGHziScEAnoxDwWxYmXMtjV4wusxDNT"
+test_swap = "94vFGPDXD3uMvwjpgobtqUXGU3gVYVuTxEGnVdGPbhh5"
 
 [provider]
 cluster = "localnet"
