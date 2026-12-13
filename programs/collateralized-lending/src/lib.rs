@@ -1,5 +1,6 @@
 pub mod constants;
 pub mod error;
+pub mod financial;
 pub mod instructions;
 pub mod lifecycle;
 pub mod state;
@@ -7,6 +8,7 @@ pub mod state;
 use anchor_lang::prelude::*;
 
 pub use constants::*;
+pub use financial::*;
 pub use instructions::*;
 pub use state::*;
 
