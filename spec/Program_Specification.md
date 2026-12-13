@@ -1,513 +1,645 @@
-# **Program Specification: RWA Collateralized Lending Protocol**
+# Program Specification: RWA Collateralized Lending Protocol
 
-### Overview
+## Purpose and milestone
 
-A decentralised, fixed-term lending protocol on Solana that allows users to borrow USDC against tokenized RWAs. Lenders are matched with borrowers that match their risk profile and lend directly to them
+A fixed-term, individually funded collateralized lending protocol on Solana. This specification defines the confirmed **devnet testing version**. Mock SPCX and Mock USDC have no underlying-asset backing or redemption promise. The test oracle and executable test swap venue make normal paths, defaults and failures reproducible. Closing a design issue means its decisions are resolved, not that its requirements are implemented or tested.
 
-### Scope
+In scope: one collateral/debt pair per market; borrower-proposed whole-term interest; exact accepted terms; collateral escrow before individual lender funding; separate drawdown; full repayment; default sale for the same debt asset; original-lender claims, borrower surplus and terminal cleanup. No common lending pool, pre-maturity price liquidation, direct lender collateral seizure, partial repayment, receipt trading feature, claim expiry, administrative withdrawal bypass or protocol absorption of lender loss.
 
-In Scope:
+Actual SPCX mainnet reference: `SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb`, Token-2022, six decimals. Actual SPCX extensions/issuer controls, production oracle integration and Jupiter are outside this milestone. They require a separate reviewed integration profile; success with mock tokens proves none of them.
 
-- A single collateral asset represented by Mock SPCX on devnet, with USDC as the lending asset; see the asset profile below  
-- Fixed duration loans with pre-determined protocol fees and variable interest depending on borrower suggestions and lenders risk appetite  
-- Borrowers send loan requests as the start of the process, providing ready offers that lenders can evaluate  
-- The program evaluates the collateral (price and liquidity) and provides loan terms to the borrower which they choose to accept or not  
-- Borrowers deposit the collateral and wait for matching with a lender willing to accept the risk  
-- Loans are funded by individual lenders and they are issued a receipt token  
-- On loan repayment, the collateral is released to the borrower and the lender is refunded the loan amount and the pre-agreed interest  
-- On borrower default, collateral is sold on the market enabling the lenders to recover their funds  
-- Deployment and testing on Solana devnet
+## Assets, identities and deployment profile
 
-Out of Scope:
+| Role | Devnet asset / behavior | Owning token program |
+| :---- | :---- | :---- |
+| Collateral | Clearly labeled Mock SPCX; six decimals; no optional mint extensions; mint authority is designated test operator; no freeze authority | Canonical Token-2022 |
+| Debt and settlement | Clearly labeled Mock USDC; six decimals; operator mint authority; no freeze authority | Canonical classic SPL Token |
+| Receipt | One zero-decimal token per funded loan; distinct mint; mint authority revoked immediately after issuance; transferable/burnable but never financial authorization | Canonical classic SPL Token |
 
-- On default, the protocol sells the collateral. No option for the lender to take the collateral instead, ensuring they get the same asset they deposited  
-- No common liquidity pool for lenders or borrowers. Loans are evaluated on a case by case basis by individual lenders  
-- Long loan terms are not supported \- all loans have a specified duration  
-- No price-triggered liquidations before maturity of the loans. The lenders assume the risk of collateral falling in value  
-- The protocol does not take the risk of the loans. The lenders take the risk and they are compensated for the risk by the interest rate charged on the loan  
-- A secondary market trading feature for receipt tokens; ordinary token transfers remain allowed and convey no financial rights  
-- Multiple collateral assets. To prove the idea, we will focus only on SPCX as the collateral asset
+Canonical Token-2022 program: `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`. Canonical classic SPL Token program: `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`. Validate executable System and Associated Token Program identities against their canonical SDK constants. Validate account program owner separately from token-account authority.
 
-### Asset and deployment profile
+One designated operator initially serves bootstrap, admin, publisher, mock issuer, venue operator and treasury roles. Each role is still explicitly checked against its stored identity. The deployment-authorized bootstrap key is enforced on-chain from the build/deployment profile, never supplied as an unauthenticated instruction argument. The initial admin is that signer. No reinitialization, role rotation, integration substitution or market closure exists in this version. Replace identities through a new market/deployment profile.
 
-| Role | Initial devnet asset | Token program | Decimals / constraints |
+Pin compatible build/runtime versions and SBF architecture for both devnet and LiteSVM fixtures; verify artifact loading explicitly in instruction-integration tests rather than ignoring an incompatible program-load failure. The deployment manifest records cluster/genesis identity, lending and test-swap program IDs, bootstrap/operator/treasury public keys, both mock mints and programs, market version/derived addresses, and initial configuration. Generate or select concrete addresses before deployment; store private keys outside tracked source. Compile the authorized bootstrap and test-swap identities into the deployment profile and verify the on-chain program IDs against the manifest. Concrete key generation is deployment work, not an unresolved economic policy. No real-value tokens are used.
+
+## Actors and use cases
+
+Borrower and original lender sign their financial actions. The operator initializes/configures test infrastructure, publishes test observations and supplies venue inventory. Anyone may mark eligible default or perform terminal cleanup. Receipt holders other than the original lender have no financial rights. Real-world issuers and market venues are future integration stakeholders, not dependencies of this test profile.
+
+| ID | Name | Signer / responsibility | Result |
 | :---- | :---- | :---- | :---- |
-| Collateral | Clearly labeled Mock SPCX; devnet mint address selected in deployment configuration | Token-2022 | 6 decimals; ordinary transfer behavior for initial lifecycle validation |
-| Lending and settlement | Configured devnet USDC mint | Classic SPL Token | Read and validate mint decimals; all principal, repayment and proceeds use this same mint |
-| Informational receipt | Distinct mint for each funded loan | Classic SPL Token | 0 decimals; issue exactly one token, then disable further issuance |
+| UC-01 | Request loan | Borrower | Open request containing collateral, principal, term rate and duration |
+| UC-02 | Review quote | Borrower, off-chain preview | Exact TermsV1 and eligible-principal limit |
+| UC-03 | Accept and deposit | Borrower | Confirm exact terms, escrow recorded collateral, create Accepted loan |
+| UC-04 | Cancel unfunded request/loan | Borrower | Cancel draft or unfunded accepted offer; return recorded collateral if held |
+| UC-05 | Fund loan | Lender | Transfer principal; record original lender; issue informational receipt |
+| UC-06 | Draw down | Borrower | Receive principal, start duration and enter Active |
+| UC-07 | Repay | Borrower | Pay full stored debt through maturity, release collateral, enter Repaid |
+| UC-08 | Claim repayment | Original lender | Consume positive recorded entitlement once; no receipt needed |
+| UC-09 | Default and liquidate | Anyone marks default; original lender executes sale | Defaulted then actual-token sale, allocation, loss recording and Liquidated/Settled |
+| UC-10 | Claim recovery | Original lender | Claim positive recovery independently of borrower surplus |
+| UC-11 | Configure protocol | Authorized bootstrap/admin | Initialize pinned profile; update permitted parameters only |
+| UC-12 | Assess collateral | Lending program using TestOracle | Integer valuation and current borrowing eligibility |
+| UC-13 | Publish price | Pinned publisher | Authenticated on-chain observation with chain-assigned publication time |
+| UC-14 | Refund undrawn | Borrower or original lender, independently | Return principal and collateral after drawdown deadline; no interest/fee |
+| UC-15 | Claim surplus | Borrower | Consume recorded liquidation surplus once, with no expiry |
+| UC-16 | Sweep and close | Anyone | Resolve terminal excess assets to borrower ATAs; refund protocol-account rent |
+| UC-17 | Configure/fund test venue | Pinned venue operator; inventory funded with ordinary token operations | Executable deterministic venue with separate reserves |
 
-Mainnet SPCX reference: `SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb`, Token-2022, 6 decimals. This reference must not be used as the devnet collateral address. Mock SPCX is a test representation without underlying-asset backing; it validates the lending lifecycle and basic Token-2022 custody, not compatibility with actual SPCX extensions or issuer controls. No devnet mints are created by this specification.
+## Configuration and exact financial rules
 
-Initialization pins collateral and USDC mint addresses, their owning token program IDs, mint decimals, and the treasury wallet. The receipt program is classic SPL Token. These identities are immutable for that market; changing an asset, its program or treasury requires a new market. The bootstrap admin public key must be fixed in deployment configuration and enforced by the on-chain program; a client-supplied key or a check only in deployment scripts is insufficient. The authorized bootstrap signer becomes the initial market admin. Reject unauthorized initialization and reinitialization.
+All quantities are unsigned token base units; all deadlines use `Clock.unix_timestamp` seconds. Both financial assets use six decimals. Use checked `u128` intermediates for products/sums, floor integer division at every stated stage, and checked conversion to `u64`; reject overflow/underflow with no changes. Never use floats. Confidence comparisons also use checked integers.
 
-**Pending:** actual deployment keys and devnet mint addresses; Mock SPCX mint/freeze authority settings; the explicit collateral mint/account extension allowlist and corresponding initialization/transfer handling. Actual SPCX compatibility is not approved by the mock decision. These pending policies must be resolved before treating collateral integration as implementation-ready.
+| Setting | Initial devnet value | Mutability within market |
+| :---- | :---- | :---- |
+| Minimum/maximum duration | 60 / 604,800 seconds, inclusive | Fixed at initialization |
+| Minimum/maximum principal | 1,000,000 / 10,000,000,000 base units (1 / 10,000 Mock USDC) | Fixed |
+| Maximum collateral | 1,000,000,000,000 base units (1,000,000 Mock SPCX) | Fixed |
+| Maximum term rate | 10,000 bps; zero rate permitted | Fixed |
+| Maximum protocol fee | 1,000 bps | Fixed |
+| Current protocol fee | 50 bps | Admin mutable within configured maximum |
+| Current maximum LTV | 5,000 bps | Admin mutable, 0..10,000 inclusive |
+| Current volatility buffer | 1,000 bps | Admin mutable, 0..10,000 inclusive |
+| Funding window | 604,800 seconds from acceptance | Fixed |
+| Drawdown window | 86,400 seconds from funding | Fixed |
+| Maximum oracle age | 300 seconds inclusive | Fixed |
+| Maximum confidence / price | 100 bps inclusive | Fixed |
+| Maximum oracle/venue price | 1,000,000,000,000 quote units (1,000,000 Mock USDC per whole Mock SPCX) | Fixed |
+| Minimum liquidation ratio | 9,500 bps of current unbuffered oracle value | Fixed |
+| Oracle/venue initial price | 125,000,000 quote units; initial confidence 0 | Authorized price updates only |
+| Pause | false initially | Admin mutable |
 
-### Actors
+Initialization validates ordered positive amount/duration limits representable in their fields, min <= max, positive collateral cap, bps bounds, current fee <= max fee, both mint decimals = 6, fixed program/authority/profile identities and coherent derived accounts. Configurable initialization limits may tighten the listed maxima, not exceed this devnet profile; minimum duration/principal cannot be below the listed minima. Fixed windows/health/price bounds and liquidation ratio use the listed values. This provides one bounded profile while allowing smaller test markets. Existing accepted terms are never recomputed after fee changes; funding eligibility alone uses current LTV/buffer.
 
-#### **Direct actors (sign transactions)**
+Let `Q` be recorded collateral base units, `P` principal base units, `X` price quote units per whole collateral token, `B` buffer bps, `L` maximum LTV bps, `R` borrower term rate and `F` current fee bps:
 
-* **Borrower.** They deposit SPCX as collateral, borrow USDC, and repay when the loan is due.   
-* **USDC lender.** They evaluate the available loan offers and lend USDC to a specific borrower with the most appropriate borrowing terms for their risk appetite  
-* **Oracle publishers.** The data providers who sign and push the SPCX price. They don’t use the lending market, but they feed it.
+```text
+raw_value      = floor(Q * X / 1_000_000)
+buffered_value = floor(raw_value * (10_000 - B) / 10_000)
+ltv_limit      = floor(buffered_value * L / 10_000)
+eligible_limit = min(ltv_limit, market.max_principal)
+interest       = floor(P * R / 10_000)
+fee            = floor(P * F / 10_000)
+repayment      = P + interest + fee
+venue_output   = floor(Q * venue.price_units / 1_000_000)
+sale_floor     = floor(raw_value * 9_500 / 10_000)
+effective_min  = max(caller_minimum, sale_floor)
+```
 
-#### **Beneficiaries (get value without signing)**
+Require positive Q and principal, principal >= minimum, Q <= collateral cap, duration/rate within bounds, and P <= eligible_limit. Never silently resize. Executable liquidity depth is excluded: individual lender funding and venue inventory are separate checks. Valuation uses requested/recorded Q, never a vault's donated surplus. For 100 Mock SPCX at 125 Mock USDC, a 10% buffer and 50% LTV permit 5,625 Mock USDC. At principal 100 Mock USDC, 100 bps term interest and 50 bps fee, repayment is exactly 101.5 Mock USDC, regardless of early repayment time.
 
-* **Depositor’s counterparties.** If the borrower spends the USDC elsewhere, those recipients benefit indirectly.  
-* **Jupiter Markets.** They provide a decentralized trading venue for the SPCX token on chain, and is the venue for the collateral liquidation on completion of the loan term. The liquidity depth affects the realization of the collateral value  
-* **Backpack Securities.** The authority and issuer of SPCX token on Solana
+`TermsV1` is the canonical ordered fixed-size tuple below. The borrower submits all expected fields to acceptance; the program recomputes from the immutable request and current valid price/configuration, compares exactly, then transfers collateral and stores it. A mismatch rejects and requires a new confirmation. There is no stored quote account, signed off-chain quote dependency, independent quote expiry or later amendment. Lenders fund only against an exact expected stored TermsV1. Funding rechecks current valuation/LTV/buffer but never recalculates stored interest/fee. Drawdown checks fresh oracle and secured recorded collateral/profile without another LTV gate or repricing.
 
-#### **Stakeholders (interested, but not in the transaction path)**
-
-* **Backpack Securities as custodian and regulated broker.** Its legal and custody structure backs the redemption promise behind the SPCX token  
-* **SpaceX as the underlying company.** Its corporate actions affect the asset.  
-* **Competing RWA-related lending products.** There are other tokenized RWA products with different economic structures. They compete for the same users and affect SPCX liquidity.  
-* **Oracle provider.** Its reputation is on the line if its feed fails during a liquidation.  
-* **Solana validators and the network.** Congestion can delay liquidations at the worst moment.  
-* **Regulators.** Market regulators shape the trading hours  
-* **Nasdaq**. The primary venue for trading the SPCX stock. Its trading hours set the time span when price discovery and exits stop.
-
-### Use cases
-
-| ID | Name | Actor | What changes |
-| :---- | :---- | :---- | :---- |
-| UC-01 | Request loan | Borrower | Specify the collateral quantity, requested amount and loan duration. |
-| UC-02 | Review loan quote | Borrower | Review the eligible loan amount, interest rate, fees, repayment amount and duration |
-| UC-03 | Accept loan offer | Borrower | Accept the loan terms and deposit collateral into the on-chain escrow |
-| UC-04 | Cancel unfunded loan | Borrower | Cancel an unfunded loan request and recover the deposited collateral |
-| UC-05 | Fund loan | Lender | Select and accept a loan offer, transfer USDC to the on-chain escrow and receive a receipt token |
-| UC-06 | Draw down loan | Borrower | Transfer the USDC from the on-chain escrow to their wallet |
-| UC-07 | Repay loan | Borrower | Repay the full fixed principal, interest and fee while Active and at or before maturity; recover collateral and enter Repaid. |
-| UC-08 | Claim Repayment | Original lender | Sign to claim recorded principal and interest once; receipt possession or burning is not required. |
-| UC-09 | Liquidate collateral on unpaid loan | Anyone marks default; lender executes sale | Mark overdue Active loan Defaulted; sell collateral into configured USDC and enter Liquidated. |
-| UC-10 | Claim Defaulted Loan | Original lender | Sign to claim positive recorded recovery independently of borrower surplus; zero recovery is resolved automatically at liquidation. |
-| UC-11 | Configure Protocol | Protocol Operator | Initialise supported assets, maximum allowed Loan To Value (LTV), protocol fees |
-| UC-12 | Assess Collateral | Protocol Operator | Fetch oracle prices, assess collateral value and calculate the maximum eligible loan amount |
-| UC-13 | Refresh Collateral Prices | Protocol Operator | Refresh oracle prices to ensure valid loan quotes |
-| UC-14 | Refund Undrawn Loan | Borrower / Original lender | Either party signs alone after the deadline; principal returns to original lender and collateral to borrower, atomically extinguishing the financial entitlement. |
-| UC-15 | Claim Surplus | Borrower | Claim recorded liquidation surplus once, with no expiry and independently of lender recovery. |
-| UC-16 | Close resolved accounts | Anyone | Close eligible records and empty loan vaults; return their rent to recorded payers. Recipient-owned ATAs remain independent. |
-
-### Requirements
+## Requirements
 
 | ID | Requirement | Traces to | Test |
 | :---- | :---- | :---- | :---- |
-| REQ-13 Behaviour | When a borrower submits a loan request, the program shall value the collateral using an oracle price and available liquidity (quantity \* oracle price \* (1- volatility\_buffer) | UC-01, UC-02, UC-12 | Given a loan request with a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10%, the collateral shall be valued at \$11,250 |
-| REQ-14 Behaviour | When the program evaluates the loan request, it shall limit the quote to the maximum LTV configured | UC-01, UC-02, UC-12 | Given a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10% and a max LTV of 50% the program shall generate a loan quote of \$5,625 |
+| REQ-13 Behaviour | Value only the recorded collateral quantity using the valid test feed, then apply the volatility buffer; floor each stage. Liquidity-depth underwriting is excluded. | UC-01, UC-02, UC-03, UC-12 | 100 Mock SPCX at 125 Mock USDC with 10% buffer has buffered value 11,250 Mock USDC. Donations do not increase that value. |
+| REQ-14 Behaviour | At acceptance and funding, principal must not exceed the current buffered-value/LTV limit or configured principal cap; reject rather than resize. | UC-01, UC-02, UC-03, UC-05, UC-12 | Buffered value 11,250 with 50% LTV permits at most 5,625. One base unit above the cap fails without transfers. Funded drawdown does not recheck LTV. |
 | REQ-15 Access | The program shall only allow the original borrower to cancel and redeem the collateral for an unfunded loan | UC-04 | Given Borrower A with a deposited collateral of 100 SPCX, when Borrower B tries to redeem the collateral, the request is refused and no collateral moves |
 | REQ-16 Refusal | The program shall only allow drawing down on loans with the collateral secured | UC-06 | Given no collateral is deposited, the program shall not allow drawing down  |
 | REQ-17 Behaviour | Funding atomically records the original lender, transfers principal and issues exactly one informational receipt in a distinct classic SPL mint with zero decimals; revoke further mint authority in the same transaction. | UC-05 | Receipt supply is one at issuance, mint authority is None afterward; failed transfer/mint/revocation leaves the loan unfunded. Later transfer/burn does not alter entitlement; burned receipts are not reissued. |
-| REQ-18 Behaviour | When a borrower repays a loan, the program shall split the proceeds to the principal amount, interest, protocol fee and release the collateral | UC-07 | Given the borrower repays the loan, the funds shall be used to repay the principal, interest and fees then release the collateral to the borrower |
+| REQ-18 Behaviour | Repayment collects the full stored principal, whole-term interest and fee, pays the stored fee to treasury, releases recorded collateral and enters Repaid atomically. | UC-07 | Below-due funds cannot release collateral; exact due succeeds; early repayment owes full agreed interest/fee. No excess debit or partial repayment. |
 | REQ-19 Access | Only the recorded original lender may sign to claim an unclaimed repayment entitlement. Payment and consumption of the entitlement are atomic; receipt possession and burning are not required. | UC-08 | Wrong signer fails with Unauthorized even if holding the receipt; original lender can claim without it; repeat claim fails. |
 | REQ-20 Behaviour | Anyone may mark an unpaid Active loan Defaulted only when on-chain Unix time is strictly greater than maturity. | UC-09 | At maturity default fails; one second after it succeeds; failed marking moves no assets; Repaid loans cannot default. |
 | REQ-21 Behaviour | Successful repayment transitions Active to Repaid atomically, releases collateral, and preserves the account for lender claims. Account closure is a separate action. | UC-07, UC-08, UC-16 | Repaid rejects further repayment, drawdown and default; claim_repay remains available. |
 | REQ-22 Behaviour | Only the deployment-authorized bootstrap admin may initialize a market once; origination requires initialized valid configuration. | UC-11, UC-01, UC-03, UC-05 | Unauthorized first initialization and reinitialization fail. No origination against an uninitialized market. |
-| REQ-23 Access | Only the recorded market admin may update permitted risk parameters or pause state; collateral/USDC mint and program identities, decimals and treasury are immutable. | UC-11 | Non-admin updates fail; attempts to change immutable identities fail even for admin. Existing agreed loan terms do not change. |
+| REQ-23 Access | Only admin may change current fee, maximum LTV, buffer or pause. Other limits, timing and identities are immutable per market. Accepted debt terms never change. | UC-11 | Fee changes affect future acceptance only; funding applies current LTV/buffer without repricing accepted debt; identity/limit rotation fails even for admin. |
 | REQ-24 Access | The program shall only allow the borrower who has deposited the collateral to draw down the loan | UC-06 | When the request is valid and the oracle is not stale and the loan is funded, the program shall allow the borrower to draw down the loan |
 | REQ-25 Behaviour | At or after the 24-hour drawdown deadline, borrower or original lender may independently refund an undrawn Funded loan: principal to original lender, collateral to borrower, entitlement extinguished, state Refunded. | UC-14 | Either party succeeds without the other signing or presenting a receipt; before deadline fails; repeat refund fails. No interest or fee is charged. |
 | REQ-26 Behaviour | In Liquidated, borrower may claim recorded surplus once, with no expiry and in either claim order. | UC-15 | Lender claiming first cannot block surplus. Zero surplus is resolved automatically. Last resolved obligation permits Settled. |
-| REQ-27 Rule | The program shall only allow loan quoting when the oracle is available and healthy | UC-01, UC-02, UC-03, UC-05, UC-06, UC-12, UC-13 | Given the oracle is unavailable or stale, the program shall not generate an invalid loan quote, allow funding or drawdown of loans |
-| REQ-28 Rule | Initialization and parameter updates shall reject invalid or incomplete configuration using the validation contract below. | UC-11 | Boundary values pass only within specified bounds; invalid input leaves configuration unchanged. |
-| REQ-29 Rule | Every instruction shall validate its authorization, accounts, inputs, and allowed state; unsuccessful instructions shall leave program state and token balances unchanged. Consumed claims and completed transitions cannot execute twice. | UC-01 through UC-16, where applicable | Wrong signer/account/mint, invalid state, arithmetic failure, insufficient funds, or failed CPI rejects atomically. Repeated successful transfers or claims cannot pay twice. |
+| REQ-27 Rule | Quoting, acceptance, funding, drawdown and liquidation require the pinned healthy TestOracle observation, checked against current chain time. | UC-01, UC-02, UC-03, UC-05, UC-06, UC-09, UC-12 | Age 300 seconds is valid; 301 fails. Wrong feed, zero/future price data or confidence above 1% fails. Repayment/refund/claims/cleanup/default marking do not require oracle health. |
+| REQ-28 Rule | Initialization and permitted updates validate the fixed devnet profile and numeric bounds below; all configuration changes are atomic. | UC-11 | Invalid bounds, fee above its configured maximum, LTV/buffer above 10,000 bps, wrong mint/program/decimals or identity mutation fail without changes. |
+| REQ-29 Rule | Every instruction shall validate its authorization, accounts, inputs, and allowed state; unsuccessful instructions shall leave program state and token balances unchanged. Consumed claims and completed transitions cannot execute twice. | UC-01 through UC-17, where applicable | Wrong signer/account/mint, invalid state, arithmetic failure, insufficient funds, or failed CPI rejects atomically. Repeated successful transfers or claims cannot pay twice. |
 | REQ-30 Behaviour | Sale from Defaulted records actual USDC proceeds and allocates lender principal, lender interest, fee, then surplus; enter Liquidated if claims remain, otherwise Settled. | UC-09 | Failed sale or proceeds below minimum leaves Defaulted and assets unchanged. Successful sale cannot repeat; allocations sum to actual proceeds. Zero entitlements resolve automatically. |
 | REQ-31 Access | In Liquidated, only the original lender may sign to claim positive recorded recovery once, independently of borrower surplus and with no expiry. Zero recovery is resolved automatically during liquidation. | UC-10 | Transferred receipt grants no claim; destroyed receipt cannot block payment. Zero recovery needs neither signature nor burn. Last resolved obligation permits Settled. |
-| REQ-36 Rule | Every state-changing instruction validates current request/loan state against the transition table. | UC-01 through UC-16 | Any request/loan lifecycle transition absent from the table fails atomically with InvalidState. Market configuration and oracle updates follow their own validation contracts. |
+| REQ-36 Rule | Every request/loan lifecycle-changing instruction validates current state against the transition table; non-loan updates use their own validation contracts. | UC-01 through UC-16 | Any request/loan lifecycle transition absent from the table fails atomically with InvalidState. Market configuration and oracle updates follow their own validation contracts. |
 | REQ-37 Behaviour | Successful drawdown alone activates a Funded loan and sets maturity to drawn_at + duration_seconds. | UC-06 | Failed USDC transfer leaves Funded and maturity unset; successful drawdown enters Active. |
 | REQ-38 Rule | Drawdown occurs at most once, strictly before its deadline. | UC-06, UC-14 | Before deadline succeeds once; at or after deadline fails; refund is eligible at equality. |
 | REQ-39 Rule | Active loans never return to origination states or enter Cancelled/Refunded. | UC-06, UC-07, UC-09 | Attempts to fund, cancel, or refund an Active loan fail. |
 | REQ-40 Rule | Repayment and default settlement are mutually exclusive. Repayment requires Active and now <= maturity; default marking requires Active and now > maturity; sale requires Defaulted. | UC-07, UC-09 | At maturity only repayment is eligible; after maturity repayment fails even before mark_default executes. |
 | REQ-41 Rule | Cancelled, Refunded and Settled records cannot reopen. Claims in Repaid/Liquidated do not resume borrowing. | UC-04, UC-08, UC-10, UC-14, UC-15 | Repeated terminal transitions fail; independent outstanding claims remain executable. |
-| REQ-42 Rule | Close only after entitlements, fees, collateral and vault assets are resolved; empty vaults before closing; return rent of protocol records/vaults to their recorded payers. Recipient-owned ATAs follow normal owner-controlled closure rules. Receipt possession/supply/burning cannot block loan closure. | UC-16 | Outstanding entitlement or vault asset blocks closure. Surviving receipts do not. Paying to create another recipient ATA gives no right to its rent; caller cannot redirect protocol-account rent. |
+| REQ-42 Rule | Close terminal records only after all entitlements/fees/collateral obligations resolve; sweep remaining configured vault assets to borrower ATAs, then close empty vaults to recorded rent payers. | UC-16 | Outstanding claims block cleanup. Donations alone do not permanently block cleanup. User ATAs/receipt mints remain independent; caller cannot redirect tokens or rent. |
 | REQ-43 Rule | Receipts are transferable informational tokens, not bearer claims; transfer or destruction cannot change entitlement, refund eligibility or account closure. | UC-05, UC-08, UC-10, UC-14, UC-16 | A recipient of a transferred receipt cannot claim; the original lender remains eligible without a receipt. No secondary trading feature is provided. |
 | REQ-44 Access | Each loan/request must be bound to its originating market, and each loan to its one accepted request; validate program ownership, PDA derivation and stored relationships. | UC-01, UC-03 through UC-10, UC-14 through UC-16 | Substitute a different market/request/loan and fail atomically, even for the same borrower. |
 | REQ-45 Rule | Each loan has a separate collateral vault, USDC vault and program-controlled authority derived from its identity; no admin withdrawal override. | UC-03 through UC-10, UC-14 through UC-16 | Other-loan vaults and wrong mint/program/authority fail; admin signature cannot bypass custody constraints. |
 | REQ-46 Rule | Each token mint and account must use its configured canonical token program: Token-2022 collateral, classic SPL USDC/receipts. | UC-03 through UC-10, UC-11, UC-14 through UC-16 | Substituted program, unsupported mint/program pairing or wrong decimals fails before token movement. |
 | REQ-47 Rule | Borrower, lender and treasury payouts use the recorded recipient's canonical ATA for the configured mint and token program, validating address, token-account authority, mint and program owner. | UC-04, UC-06 through UC-10, UC-14, UC-15 | Another account is rejected even if owned by the recipient; wrong token-account authority also fails even at the expected address. |
-| REQ-48 Behaviour | The acting signer funds required account creation and missing payout ATAs; there is no separate rent sponsor. | UC-01, UC-03 through UC-10, UC-11, UC-14, UC-15 | Refund/claim can create recipient ATAs without recipient co-signature. Insufficient payer funds or invalid existing accounts fails atomically. |
+| REQ-48 Behaviour | Acting signer pays required account creation and missing payout ATAs, including terminal cleanup; no separate sponsor role. | UC-01, UC-03 through UC-11, UC-14 through UC-17 | Refund/claim/cleanup creates missing destination ATAs without recipient co-signature. Insufficient payer funds or invalid existing accounts rolls back the complete action. |
 | REQ-49 Rule | Treasury wallet is fixed at initialization and fees go only to its canonical configured USDC ATA. | UC-07, UC-09, UC-11 | Treasury substitution and rotation are rejected. Missing treasury ATA may be created by the acting signer; failed fee transfer rolls back the financial action. |
+| REQ-50 Rule | Enforce positive collateral, principal/duration/rate bounds and configured caps before acceptance/funding; request IDs and all arithmetic use checked integer operations. | UC-01, UC-03, UC-05, UC-11 | Test every bound at minus one, equality and plus one; zero/overflow rejects without state change. |
+| REQ-51 Rule | Calculate valuation, whole-term interest, principal-based fee, repayment and proceeds floor using the exact integer formulas and rounding order below. | UC-02, UC-03, UC-07, UC-09, UC-12 | No floats; multiplication overflow/downcast failure rejects. A 100 Mock USDC principal at 100 bps interest and 50 bps fee owes 101.5. |
+| REQ-52 Behaviour | Acceptance recomputes TermsV1, compares all expected fields exactly, transfers exact recorded collateral and stores immutable accepted terms. | UC-02, UC-03, UC-05 | Any stale/different expected term fails atomically; later fee changes cannot alter an accepted loan. No separate quote account or expiry. |
+| REQ-53 Access | Only the pinned publisher may update the lending-program-owned TestOracle; use chain publication time and reject invalid observations without replacing the prior one. | UC-11, UC-13 | Wrong signer/feed fails; publisher cannot supply a timestamp; failed update preserves price/confidence/publication time. |
+| REQ-54 Rule | Liquidation uses only the pinned executable test swap program and venue/reserves and enforces max(caller minimum, floor(fresh unbuffered oracle value * 9500 / 10000)). | UC-09 | Below-floor output, stale oracle, wrong venue/reserves/program or insufficient inventory fails atomically. There is no bypass/fallback. |
+| REQ-55 Rule | Sell exactly recorded collateral and measure proceeds as the loan USDC balance increase during the swap, before fee distribution. | UC-09 | Pre-existing USDC donations are excluded; collateral/USDC exact transfer postconditions and the settlement waterfall preserve financial conservation. |
+| REQ-56 Rule | After funding, drawdown checks fresh oracle and custody/profile but cannot resize terms or add another LTV gate. | UC-06 | Valid funded loan may draw despite price/LTV changes if its other guards pass. Stale feed, changed mint profile or absent collateral fails. |
+| REQ-57 Rule | Unsolicited tokens never increase principal, eligible collateral, repayment/recovery/surplus entitlements or recorded sale proceeds. | UC-03 through UC-10, UC-14 through UC-16 | Donate to either vault before/after each lifecycle action; recorded contractual amounts remain unchanged except legitimate settlement. |
+| REQ-58 Behaviour | After cancellation/refund/full settlement, anyone may sweep leftover configured vault tokens as borrower gifts and close resolved protocol accounts atomically. | UC-16 | Canonical borrower destinations only; no donor refund rights. Transfer failure leaves records/vaults intact; no sweep while claims remain. |
+| REQ-59 Rule | Acceptance/funding/drawdown require the original mock mint profile. Recovery paths may return/sell existing collateral using pinned mint/program/authority and exact transfer checks despite issuer-authority changes. | UC-03 through UC-09, UC-14, UC-16 | Authority/profile change blocks new exposure; authority change alone cannot block a possible collateral return. Incompatible token CPI rolls back; no new extension integration/bypass. USDC-only claims stay available. |
+| REQ-60 Rule | Use versioned market identities, monotonically allocated market request IDs and one request-derived loan; IDs cannot be reused after closure. | UC-01, UC-03, UC-11, UC-16 | Wrong expected request counter or checked counter overflow fails. Closing request/loan never decrements or closes the market counter. |
+| REQ-61 Rule | Only fee/LTV/buffer/pause are mutable configuration parameters in a market; feed/publisher/venue/program/operator/treasury identities and all other limits/timing are pinned. | UC-11 | Unauthorized changes or forbidden rotation fail; old accepted debt remains exact while funding eligibility uses current LTV/buffer. |
+| REQ-62 Behaviour | The operator-authorized test venue initializes separate reserves and deterministic pricing, permits only authorized price updates, and swaps real mock tokens atomically at its stored price. | UC-17, UC-09 | Output is floor(input collateral * venue price / 1e6); price zero is permitted, insufficient reserves fails; no fabricated recovery or protocol lending pool. |
+| REQ-63 Behaviour | Record principal and interest shortfalls as lender loss, resolve zero entitlements automatically, and never create a protocol liability for unrecovered debt. | UC-09, UC-10, UC-15 | Zero recovery needs no lender signature/burn; fee is paid only after lender principal/interest; full resolution permits direct Settled. |
 
-#### Validation and failure contract
+## Validation and failure contract
 
-REQ-28 and REQ-29 apply alongside each instruction's listed requirements; REQ-44 through REQ-49 apply wherever their account roles are used. Validate signer identity, account ownership and association, PDA authority, token mint and destination, state, and input bounds. All arithmetic must be checked; arithmetic failure returns `ArithmeticError`. Invalid account relationships return `InvalidAccount`; incorrect mints return `InvalidMint`. Missing or internally inconsistent required configuration returns `InvalidConfiguration`. The per-handler error lists below are supplemented by these common errors and by the applicable validation rows. Propagate token/swap CPI failures atomically, including insufficient balance, frozen accounts, and failed transfers. Transaction fees are outside the unchanged-token-balance guarantee.
+All handlers validate current state, authenticated signer, record/program ownership, PDA derivation and stored relationships, pinned mints/programs and destinations, bounds and checked arithmetic before side effects. Exact transfer/receipt postconditions are checked before committing. A Solana transaction must roll back **all** CPIs and record changes if any operation or postcondition fails; transaction fees are outside unchanged-token-balance assertions. Rule requirements require random instruction-sequence tests checking every scoped rule after each attempted instruction, including failures, as mandated in AGENTS.md.
 
-The rules below distinguish specified bounds from policy decisions still needed. A pending policy is an implementation blocker for the affected instruction; it is not permission to choose a default silently.
-
-| ID | Validation / failure case | Rule and acceptance criteria | Instructions / requirements |
-| :---- | :---- | :---- | :---- |
-| V-01 | Market configuration | Enforce bootstrap identity and one-time initialization. Mint/program/decimal and treasury identities are pinned; risk bps remain in 0–10,000 inclusive. **Pending:** stricter business bounds, scalar max LTV versus tiers, remaining parameter fields and market identity/version derivation for replacement markets. | IX-01, IX-02; REQ-22, REQ-23, REQ-28 |
-| V-02 | Amounts and arithmetic | Zero collateral or principal fails with `InvalidAmount`; principal above the configured cap or calculated LTV cap fails with `LtvExceeded`. Check decimal conversion, multiplication, division, and sums for overflow. **Pending:** rounding direction and supported decimal ranges. | IX-04, IX-05, IX-08; REQ-13, REQ-14, REQ-29 |
-| V-03 | Duration and interest | Duration is positive and in seconds, within configured inclusive bounds. Full fixed-term interest and fee apply even to early repayment. **Pending:** duration limits, rate basis and limits, origination rate argument, and rounding. | IX-04, IX-05, IX-08; REQ-29 |
-| V-04 | Expiry and drawdown | Accepted offer expires 604,800 seconds after acceptance; funding requires now < funding_deadline. Drawdown requires Funded and now < funded_at + 86,400. Refund requires Funded and now >= draw_deadline. Check one second before, at and after deadlines. | IX-05, IX-08, IX-09, IX-10; REQ-24, REQ-25, REQ-38 |
-| V-05 | Oracle health | Reject missing data with `OracleUnavailable`, invalid feed/price/encoding with `OracleInvalid`, and data older than the permitted age with `OracleStale`. Do not trust cached Fresh status without checking observation age. **Pending:** provider verification, maximum age, confidence threshold, decimals, future-time tolerance, and whether a failed refresh records health or simply rejects. Check exact freshness boundary as well as either side. | IX-04, IX-05, IX-06, IX-08, IX-09; REQ-27 |
-| V-06 | Pause | Pause blocks IX-04, IX-05 and IX-08 only. Drawdown, cancellation, refund, repayment, refresh, default, claims and cleanup remain available subject to their own guards. Uninitialized market fails operational instructions. | IX-01 through IX-17; REQ-22, REQ-23, REQ-29 |
-| V-07 | Repayment | Require Active and now <= maturity; transfer exactly principal + fixed interest + fee; no partial repayment or excess debit. Before/on maturity allowed; after maturity returns RepaymentExpired. Full payment and collateral release are atomic. Enter Repaid and retain claim records. | IX-11, IX-12; REQ-18, REQ-21, REQ-40 |
-| V-08 | Default and sale | Permissionless mark_default requires Active and now > maturity. Lender sale requires Defaulted; sale failure preserves Defaulted. Default marking never transfers assets. **Pending:** permitted swap route, enforced slippage/minimum-proceeds policy and liquidation oracle policy. | IX-13, IX-16; REQ-20, REQ-30, REQ-40 |
-| V-09 | Claims and refunds | Repayment requires Repaid and original-lender signature; positive recovery requires Liquidated and original-lender signature; surplus requires recorded borrower signature. Enforce independent resolution flags with no expiry. Zero recovery/surplus resolves automatically during liquidation. Expired undrawn refund requires either borrower or original lender, never both. No financial operation requires receipt possession or burn. | IX-10, IX-12, IX-14, IX-15; REQ-19, REQ-25, REQ-26, REQ-31, REQ-43 |
-| V-10 | Terms and custody | Enforce market/request/loan binding, separate loan vaults and authority, canonical payout ATAs, pinned mint/program identities, and recorded recipients. Reject expected-term mismatch or unsecured collateral. **Pending:** exact PDA seed/bump scheme, request-ID allocation, account sizes/final layouts and terms version encoding. Accepted terms remain immutable. | IX-04 through IX-17 as applicable; REQ-16, REQ-24, REQ-29, REQ-44 through REQ-49 |
-| V-11 | Receipt issuance | Distinct loan-bound classic SPL mint, zero decimals, initial supply zero; funding mints one receipt to original lender ATA and sets mint authority None atomically. Never remint after transfer or burn. Receipt ownership never authorizes payout or closure. **Pending:** receipt mint PDA seed/bump scheme. | IX-08; REQ-17, REQ-43, REQ-46 |
-| V-12 | Account creation and rent | Acting signer pays required creation; validate existing ATAs, create missing ones through canonical Associated Token Program. Record protocol-account/vault payers; exclude recipient-owned ATAs and independently owned receipt token accounts from loan cleanup. | IX-01, IX-04, IX-05, IX-07 through IX-15, IX-17; REQ-42, REQ-47, REQ-48 |
-| V-13 | Token-2022 policy | Six-decimal Mock SPCX is the initial collateral; USDC and receipt mints are classic SPL. **Pending:** collateral extension allowlist, required account extensions/space, mint/freeze authorities, and changed-authority/extension handling. Do not silently accept unsupported extensions or claim actual SPCX parity. | IX-01, IX-05, IX-07 through IX-11, IX-13, IX-17; REQ-28, REQ-46 |
-
-REQ-27 maps to quoting, funding, and drawdown as stated in its acceptance criterion. Its original UC-09 reference did not specify a liquidation oracle rule; that decision is tracked in V-08.
-
-UC-02 is an off-chain review of the quote and loan terms; it has no separate transaction handler. The mappings below identify the handlers supplying and validating that information. Existing account and CPI lists remain incomplete and must be reconciled in the lifecycle/custody work before implementation.
-
-### State machine and devnet defaults
-
-REQ-36 through REQ-42 govern all lifecycle handlers below in addition to their listed requirements.
-
-All time guards use `Clock.unix_timestamp` in seconds. Use checked timestamp addition; timestamps are chain time, not a client-provided clock. Accepted principal, collateral, fixed interest, fee and duration are immutable and stored on the loan with its deadlines. The initial version uses a fixed 604,800-second funding window and an 86,400-second drawdown window; admin changes cannot alter existing loan deadlines. Open requests are drafts without an automatic time expiry; the borrower may cancel them. Acceptance atomically marks the request Accepted, creates its one associated Loan in Accepted, and escrows collateral. An accepted request is consumed and cannot create another loan.
-
-| Current lifecycle state / record | Instruction | Guard and atomic result |
+| ID | Contract | Error categories / requirement trace |
 | :---- | :---- | :---- |
-| No request | create_request | Create Open request. |
-| Open request | accept_and_deposit | Borrower accepts terms and secures collateral; create Accepted loan; funding_deadline = now + 604,800. |
-| Open request | close_request | Borrower cancels draft; no collateral transfer required. |
-| Accepted loan | close_request | Borrower cancels unfunded offer at any time, including after funding expiry; return collateral and mark associated request/loan Cancelled. |
-| Accepted loan | fund_loan | now < funding_deadline; transfer principal and issue receipt; enter Funded and set funded_at = now, draw_deadline = now + 86,400. |
-| Funded | draw_down | now < draw_deadline; transfer principal; set drawn_at = now and maturity = now + duration_seconds; enter Active. |
-| Funded | refund_expired | now >= draw_deadline; either borrower or original lender signs alone; return principal to original lender and collateral to borrower; extinguish entitlement atomically; enter Refunded. |
-| Active | repay | now <= maturity; transfer full fixed repayment, pay protocol fee and return collateral; enter Repaid. |
-| Active | mark_default | now > maturity; permissionless state update to Defaulted; no token transfer. |
-| Defaulted | settle_default | Original lender executes validated full collateral sale; record proceeds and losses, allocate entitlements, resolve zero entitlements and pay allocated fee atomically. Enter Liquidated if claims remain, otherwise Settled. Failed sale stays Defaulted. |
-| Repaid | claim_repay | Original lender signs; pay its recorded entitlement and consume it atomically; enter Settled when all obligations resolved. No receipt needed. |
-| Liquidated | claim_proceeds / claim_surplus | Resolve caller's entitlement once; remain Liquidated until lender, borrower and fee obligations are resolved, then enter Settled. Either claim order works. |
-| Cancelled / Refunded / Settled | close_resolved | Permissionless closure only after all entitlements and assets are resolved; close empty vaults and records, refund protocol-record/vault rent to each recorded payer. An Accepted request may close together with its terminal associated loan; it cannot close independently while that loan is live. |
+| V-01 | Bootstrap-only initialization once; immutable profile identities/limits; only fee/LTV/buffer/pause update | Unauthorized, MarketAlreadyInitialized, InvalidConfiguration; REQ-22, REQ-23, REQ-28, REQ-61 |
+| V-02 | Six-decimal checked integer valuation, caps, whole-term interest, fee and repayment; floor each stage | InvalidAmount, LtvExceeded, ArithmeticError; REQ-13, REQ-14, REQ-50, REQ-51 |
+| V-03 | Duration/term rate bounds and exact immutable TermsV1 acceptance/funding expectation | InvalidDuration, InvalidInterestRate, TermsMismatch; REQ-50, REQ-51, REQ-52 |
+| V-04 | Funding before deadline; drawdown strictly before deadline, refund at/after; checked timestamps | RequestExpired, DrawdownExpired, DrawdownWindowOpen, ArithmeticError; REQ-25, REQ-37, REQ-38 |
+| V-05 | TestOracle belongs to market/program, price 1..max, publication <= now, age <= 300, confidence * 10,000 <= price * 100 | OracleUnavailable, OracleInvalid, OracleStale, Unauthorized; REQ-27, REQ-53 |
+| V-06 | Pause blocks create_request, accept_and_deposit, fund_loan only; valid existing operations remain available | MarketPaused, MarketNotInitialized; REQ-22, REQ-23 |
+| V-07 | Active repayment at/before maturity, exact full due, atomic collateral release; no partial/excess debit | InvalidState, RepaymentExpired, InvalidRepaymentAmount; REQ-18, REQ-21, REQ-40 |
+| V-08 | Default marking needs no oracle; sale requires Defaulted, fresh oracle, pinned venue and actual proceeds >= effective_min | InvalidState, LoanNotMatured, InvalidVenue, InsufficientProceeds; REQ-20, REQ-30, REQ-54, REQ-55 |
+| V-09 | Original lender signs positive claims, borrower signs surplus; independent flags, no expiry or receipt dependency | Unauthorized, AlreadyClaimed, NoSurplus, InvalidState; REQ-19, REQ-26, REQ-31, REQ-43 |
+| V-10 | Program-owned market/request/loan records linked by exact PDAs and stored identities; new exposure profile validation | InvalidAccount, InvalidMint, InvalidTokenProgram, CollateralNotSecured, InvalidCollateralProfile; REQ-44, REQ-45, REQ-46, REQ-59, REQ-60 |
+| V-11 | Distinct receipt mint, classic SPL, zero decimals, supply one at funding, mint authority None afterward | InvalidReceiptMint, InvalidState; REQ-17, REQ-43 |
+| V-12 | Canonical recipient ATAs, actor pays creation, protocol-account rent to stored payer; terminal sweep only after claims resolve | InvalidDestination, OutstandingObligations, InvalidAccount; REQ-42, REQ-47, REQ-48, REQ-58 |
+| V-13 | Mock profile admits no optional mint extensions and only base/ImmutableOwner collateral token accounts for new exposure; exits enforce exact movements without authority-profile gating | InvalidCollateralProfile, token CPI/postcondition failures; REQ-46, REQ-59 |
 
-Cancelled, Refunded and Settled cannot reopen. Claims never expire. The original lender is the immutable funding signer recorded on the loan; receipt transfers or destruction never change the creditor. Only that lender signs positive lender claims; destinations must be USDC accounts owned by that lender. Borrower claims require the recorded borrower. Each payment atomically marks its entitlement resolved, independently of the other party. Surviving receipts convey no financial rights, including after loan closure, and cannot authorize creation or reopening of any obligation.
+Wrong state is rejected before action-specific timing errors. Common account/mint/program/arithmetic errors supplement each handler's listed errors; token/venue failures propagate atomically. No cached Fresh status can bypass current-time validation. Operational counters and lifecycle data still change through their authorized handlers; configuration immutability does not prohibit these updates. No oracle is required for cancel/refund/repay/claim/cleanup/default marking. Missing or invalid oracle blocks new quotes and sale; a failed publication leaves the previous observation intact.
 
-Zero lender recovery and zero borrower surplus are marked resolved automatically during liquidation without signatures or transfers. Receipt possession and burning are never financial preconditions; optional holder-authorized burning is independent token cleanup and cannot be required by a claim, refund or closure transaction. Lost receipts cannot lock funds. Inaccessible wallets with positive entitlements still keep accounts open; no administrative claim recovery, confiscation or expiry is provided.
+## State machine and settlement
 
-On repayment, set lender_entitlement = principal + interest, lender_resolved = false and surplus = 0 with surplus_resolved = true; fee and collateral disposition complete in the repayment transaction. On undrawn refund, mark financial entitlements resolved only after returning both assets; receipt state is irrelevant. On liquidation, set each resolution flag from its allocated entitlement (zero means resolved); successful claims atomically consume their recorded entitlement using the corresponding flag.
+| Current lifecycle state / record | Action | Guard and atomic result |
+| :---- | :---- | :---- |
+| No request | create_request | Allocate current market request_seq, increment checked, create Open immutable request |
+| Open request | accept_and_deposit | Borrower confirms recomputed TermsV1; escrow Q; create one Accepted loan and mark request Accepted; funding_deadline = now + 604,800 |
+| Open request | close_request | Borrower marks draft Cancelled; no collateral movement |
+| Accepted loan | close_request | Borrower returns Q, marks request/loan Cancelled; allowed after funding expiry too |
+| Accepted loan | fund_loan | now < funding_deadline; current LTV/buffer and profile valid; transfer P, issue receipt; Funded; funded_at = now, draw_deadline = now + 86,400 |
+| Funded | draw_down | now < draw_deadline; current feed/profile/custody valid; transfer P; Active; drawn_at = now, maturity = now + duration_seconds |
+| Funded | refund_expired | now >= draw_deadline; either party signs alone; P to original lender, Q to borrower; extinguish obligation; Refunded |
+| Active | repay | now <= maturity; collect stored P + interest + fee; pay fee, return Q; Repaid with lender claim preserved |
+| Active | mark_default | now > maturity; anyone may mark Defaulted; no token movement |
+| Defaulted | settle_default | Original lender executes real-token swap, verifies exact input/output and floor, allocates actual proceeds and pays fee; Liquidated if claims remain, otherwise Settled |
+| Repaid | claim_repay | Original lender signs; pay and consume recorded lender entitlement; Settled after obligations resolve |
+| Liquidated | claim_proceeds / claim_surplus | Entitled party signs; pay once, in either order; remain Liquidated until all obligations resolve, then Settled |
+| Cancelled / Refunded / Settled | close_resolved | Anyone pays needed borrower ATA creation; sweep remaining configured tokens to borrower, close empty created vaults and associated request/loan to stored rent payers |
 
-For sale proceeds S, allocate sequentially: principal_paid = min(S, principal); interest_paid = min(S − principal_paid, interest); fee_paid = min(S − principal_paid − interest_paid, fee); surplus = S − principal_paid − interest_paid − fee_paid. Store lender recovery as principal_paid + interest_paid. Record principal_loss = principal − principal_paid and interest_loss = interest − interest_paid. Unrecovered debt is lender loss, not an outstanding claim against protocol funds. If all entitlements are zero/resolved and fee/collateral disposition is complete, enter Settled in the same sale transaction without a separate empty-claim call. No additional interest or late fee accrues. Pay fee_paid to treasury in the sale transaction; failed treasury transfer rolls the sale back.
+No Open-request expiry; only accepted-offer funding expiry. Requests/terms cannot be edited; cancel and create a new request to change them. Active loans cannot return to origination, cancel or refund. Terminal records never reopen. The market and its sequence counter are never closed by loan cleanup; identifiers are never reused. Receipt transfer/destruction neither moves entitlement nor blocks payout/closure. An inaccessible wallet with positive entitlement can still leave a claim outstanding; no administrative claim recovery or expiry exists.
 
-Settled describes financial completion, not account deletion. Account cleanup requires zero vault balances, resolved collateral, paid fees and resolved lender/borrower entitlements; receipt supply and receipt token accounts are excluded from loan closure conditions. Unexpected vault deposits block closure until their disposition is specified; cleanup cannot redirect them. Loan/request identifiers must not be reused to reopen a closed obligation. Record rent payers for protocol records and vaults; recipient-owned ATAs follow the separate ownership and rent rules below.
+Repayment initializes `lender_entitlement = principal + interest`, `lender_resolved = false`, `surplus = 0`, `surplus_resolved = true`; fee/collateral obligations resolve atomically. Refund resolves financial obligations only after P/Q return. Claim transfers exactly its recorded amount and sets its resolution flag in the same transaction. Amount fields are historical allocations and flags prevent second payment; no raw-balance-based recalculation.
 
-The confirmed pause and maturity boundaries retain the approved defaults: funded drawdown remains available during a pause subject to oracle, collateral and deadline checks; repayment is allowed at maturity and default only afterward. See [the glossary](../GLOSSARY.md), [funded drawdown ADR](../docs/adr/0001-preserve-funded-drawdown-during-pause.md), and [original lender entitlement ADR](../docs/adr/0002-bind-entitlement-to-original-lender.md).
+For actual swap recovery S, before paying fees:
 
-Account decisions are recorded in [custody and payouts](../docs/adr/0003-isolate-loan-custody-and-pin-payouts.md), [bootstrap authorization](../docs/adr/0004-authorize-market-bootstrap.md), [receipt issuance](../docs/adr/0005-issue-one-informational-receipt-per-loan.md), [immutable assets and treasury](../docs/adr/0006-pin-market-assets-and-treasury.md), and [token program selection](../docs/adr/0007-use-token-2022-collateral-and-classic-payment-tokens.md).
+```text
+principal_paid = min(S, principal)
+interest_paid  = min(S - principal_paid, interest)
+fee_paid       = min(S - principal_paid - interest_paid, agreed_fee)
+surplus        = S - principal_paid - interest_paid - fee_paid
+lender_entitlement = principal_paid + interest_paid
+principal_loss = principal - principal_paid
+interest_loss  = interest - interest_paid
+```
 
-### Common account constraints
+Fee transfer to the pinned treasury is part of the sale transaction. Unallocated protocol fee is waived, not an outstanding claim. Principal/interest shortfalls are lender loss, not an outstanding protocol-funded claim. A zero-proceeds sale is valid only when effective_min is also zero (for example after current oracle valuation rounds to zero); otherwise it fails like any below-floor sale. Zero recovery/surplus marks that monetary entitlement resolved automatically, without signatures, transfers or receipt burn. No late fee/additional interest accrues. Financial conservation: actual recovered proceeds = paid fees + historical lender allocation + historical borrower surplus; paid/remaining allocation status follows flags. All entitlements and fees must resolve before cleanup. Store fee_resolved only after the required fee transfer succeeds or the allocated fee is zero; cancel/refund resolve it with no fee due. Settlement/cleanup readiness is derived from lender_resolved, surplus_resolved, fee_resolved and collateral_resolved, never a caller-provided boolean.
 
-Distinguish account **program owner** from token-account **authority**. Market/request/loan records are owned by this lending program. Each mint and token account is owned by its pinned canonical token program; loan vault token authorities are the expected per-loan PDA. Validate both types of ownership. Validate canonical System and Associated Token Program IDs on every creation CPI; reject caller-selected alternatives.
+Donations are never part of recorded collateral or debt. Normal repayment/cancel/refund returns only Q; sale consumes only Q. Measure S from `USDC_after_swap - USDC_before_swap`, before paying treasury, so earlier USDC donations are excluded. Remaining configured collateral/USDC becomes a borrower gift only during terminal cleanup. Other-mint token accounts or independently held receipts are not protocol vaults and are not swept/closed by that operation.
 
-For every loan instruction, validate the market account, `request.market`, `loan.market`, `loan.request`, request-to-loan association and recorded borrower where those records are supplied. Validate each supplied vault against the loan's derivation, mint, owning token program and authority PDA. Two loans owned by the same borrower still cannot share or substitute vaults. No admin signature grants a vault withdrawal bypass. Exact derivation seeds, bump persistence and non-reused identifier allocation remain pending; relationships here are mandatory regardless of that scheme.
+## Oracle, collateral and test venue contracts
 
-Payout ATAs are derived from recipient wallet, mint and that mint's token program via the canonical Associated Token Program. Check token-account authority as well as derived address, program owner and mint. USDC drawdown goes to borrower ATA; repayments/recovery to original lender ATA; collateral cancellation/refund/repayment returns go to borrower collateral ATA; surplus to borrower USDC ATA; fees to treasury USDC ATA. Source accounts also require correct mint/program and authorized debit; the payout-only ATA rule does not impose a new source-account restriction.
+The lending program owns one `TestOracle` PDA per market. IX-01 creates it with initial price 125,000,000 quote units, confidence 0 and publication time from Clock. IX-06 requires the pinned publisher, validates new price/confidence, and assigns publication time itself; there is no caller timestamp or external production-feed signature path. Every use authenticates market association, PDA and program owner. Freshness/health is computed from stored data and current Clock; a publisher must republish after age 300 seconds. A failed update cannot overwrite a previously usable observation.
 
-The acting signer is payer for required creation: bootstrap admin for initialization, borrower for request/acceptance/repayment/cancellation, funding lender for funding and receipt issuance, original lender for lender claims/sale, borrower for surplus, and the initiating borrower or original lender for expired refund. When a payout ATA is absent, create it idempotently at that signer's expense without a recipient signature. Validate an existing account rather than overwrite/reinitialize it. System/Associated Token Program creation can therefore accompany a financial handler even when its core transfer CPI list below only describes token movement. No separate sponsor role is supported.
+For new exposure (acceptance, funding, drawdown), require collateral mint owner = Token-2022, decimals = 6, mint authority = pinned mock issuer, no freeze authority and no optional mint extensions. Require collateral token-account authority/mint/program and allowed account extensions (none or ImmutableOwner). Mock USDC uses classic SPL, six decimals, expected issuer and no freeze authority at setup/new funding. There are no transfer restrictions on informational receipts; initialize their freeze authority None and mint exactly one before revoking mint authority.
 
-Record each protocol record/vault payer at creation; closure refunds that account's rent to that stored payer. Payment of another person's ATA creation rent is not a refundable protocol entitlement: its recipient owns the ATA and controls its normal closure. User payout ATAs, receipt ATAs and surviving informational receipt mints are not closed by loan cleanup. Actual protocol-record/vault sizing, extension-specific extra accounts and liquidation route accounts remain pending.
+Recovery operations (cancel/refund/repay/sale/terminal sweep) do not require issuer authority to remain unchanged. They still enforce pinned mint/program, expected vault authority, recorded quantities and exact source debit/destination credit through ordinary checked token transfers. Do not forward arbitrary extension/hook accounts or add support for new extensions. If ordinary transfer or exact postconditions cannot succeed, the entire operation fails and remains retryable. USDC-only claims are independent of collateral profile/oracle. Mint supply changes never change contractual loan amounts.
 
-### Architecture
+The separate **test swap program** owns `TestVenue` and its reserves. Its program ID and venue address are pinned in Market; the lending program validates executable program ID, venue owner/discriminator and all fields/reserve derivations before CPI. The venue is initialized by the deployment-authorized operator, starts at price 125,000,000 and accepts operator-signed price updates from zero through 1,000,000,000,000 quote units. There is no separate venue-price freshness requirement; the lending program independently enforces the fresh-oracle floor on every sale.
 
-**IX-01 · init\_market**
+The lending CPI takes exact recorded Q and effective_min, and pins its output to the loan USDC vault. The venue requires source collateral authority to sign (the lending program signs with its loan authority PDA) and verifies the mint/program of sources, destinations and reserves. Direct users of the test venue may exchange their own mock assets; only the lending caller establishes loan-specific destination authorization. Atomically transfer Q into venue collateral reserve and venue_output from venue USDC reserve into the loan vault; reject insufficient inventory or below-minimum output. Lending then verifies actual source debit/USDC increase and computes S. Venue inventory is separate from individual lender vaults. Operator tops up reserves using ordinary mock mint/transfer operations; no lending admin can seize a loan vault or bypass the sale floor.
 
-* **ID and handler:** IX-01, init\_market(). Arguments: max\_ltv, fee\_bps, feed\_id, volatility\_buffer\_bps, paused, treasury_wallet  
-* **Implements:** REQ-22, REQ-28  
+Auxiliary test-program instruction IDs are a separate namespace:
+
+| ID | Handler / arguments | Signer, accounts and effect | Requirements |
+| :---- | :---- | :---- | :---- |
+| VX-01 | init_venue(venue_id) | Authorized operator/payer; create TestVenue, authority and both reserve PDAs, validate pinned mock mints/programs, set initial price and immutable identities | REQ-28, REQ-29, REQ-46, REQ-62 |
+| VX-02 | set_price(price_units) | Stored operator; only price changes; out-of-range values reject | REQ-29, REQ-62 |
+| VX-03 | swap(collateral_units, minimum_out) | Source authority signer; venue/config, collateral source, USDC destination, reserves, mints and programs; exact checked transfers, floor output calculation, no partial success | REQ-29, REQ-46, REQ-51, REQ-62 |
+
+## Account identities, ownership and rent
+
+All numeric PDA seeds are unsigned u64 little-endian bytes. Use canonical `find_program_address` bumps; store and verify them, never accept an arbitrary caller bump. Lending PDAs derive under the lending program; venue PDAs derive under the test swap program.
+
+| Account | Seeds | Creation / lifetime |
+| :---- | :---- | :---- |
+| Market | `[b"market", market_id_le]` | Bootstrap chooses explicit unused version ID; never closed/reinitialized |
+| TestOracle | `[b"oracle", market]` | IX-01; lifetime of market |
+| LoanRequest | `[b"request", market, request_id_le]` | IX-04; IDs start at 0, allocate from permanent market counter |
+| Loan | `[b"loan", request]` | IX-05; exactly one per accepted request |
+| Loan authority | `[b"vault_authority", loan]` | Address-only signer PDA; no separate allocated/rent-bearing account |
+| Collateral vault | `[b"collateral_vault", loan]` | IX-05; Token-2022 account with ImmutableOwner and loan authority |
+| USDC vault | `[b"usdc_vault", loan]` | IX-08; classic SPL account with loan authority |
+| Receipt mint | `[b"receipt", loan]` | IX-08; classic SPL mint, initial authority is loan authority; no future minting |
+| TestVenue | `[b"venue", venue_id_le]` | VX-01; operator chooses unused venue version; not loan cleanup |
+| Venue authority | `[b"venue_authority", venue]` | Address-only signer PDA under test swap program |
+| Venue reserves | `[b"collateral_reserve", venue]`, `[b"usdc_reserve", venue]` | VX-01; owning token program appropriate to mint; authority = venue authority |
+
+`create_request` includes expected_request_id: require equality with market.request_seq, derive that request and increment checked in the same transaction. Wrong counter causes a retry after rereading state; clients cannot choose old IDs. Loan/request closure never decrements the counter. Market version/config and lending/test-swap program IDs are recorded in the deployment manifest. A new market can use the same assets with a new market_id; no global loan counter is needed.
+
+Validate record owner/discriminator/schema version; request.market, loan.market/request/borrower; request.loan association; each supplied vault/mint/PDA/authority; and every CPI program. Stored keys alone are not authorization. A PDA with the right address but wrong program owner, token-account authority, mint or data shape is rejected. Two loans sharing a borrower cannot substitute accounts. No admin withdrawal override exists.
+
+Borrower, lender and treasury **payouts** use canonical ATAs derived from recipient wallet, mint and that mint's token program via the canonical Associated Token Program. Validate address, token-account authority, mint and program owner. Sources may be any correctly authorized matching token accounts; the payout-only ATA rule does not impose a new source restriction. User source delegates must not replace the required borrower/original-lender financial signer.
+
+Acting signer pays required creation and missing payout ATAs; no separate sponsor role. Original lender funds USDC vault/receipt creation; borrower funds request/loan/collateral vault; bootstrap funds market/oracle; venue operator funds venue/reserves; caller funds cleanup recipient ATA creation. Missing recipient ATAs can be created idempotently without recipient co-signature. Existing invalid accounts are rejected, not reinitialized.
+
+Return protocol-record/vault rent only to the corresponding recorded payer, including when borrower and lender differ. Recipient-owned ATAs follow their normal closure rules; paying for someone else's ATA gives no reimbursement right. IX-17 leaves user ATAs and independently owned informational receipt mint/accounts intact. No rent-bearing account is created for address-only signer PDAs.
+
+## Instruction contracts
+
+Existing IX IDs are retained. The common validation/ownership/rent contracts apply to all listed handlers. The `market` and its identities are read-only unless a handler explicitly initializes/updates it or allocates request_seq. All financial records/vaults/destinations changed by a handler are mutable. Clock is read on-chain; no client-supplied time. Canonical System/Associated Token Programs accompany account creation; appropriate pinned token programs/mints accompany every token CPI. Per-handler errors below supplement common errors.
+
+### IX-01 · init_market
+
+* **Arguments:** market_id: u64, limits: InitLimitsV1
+* **Implements:** REQ-22, REQ-23, REQ-28, REQ-44, REQ-46, REQ-49, REQ-53, REQ-60, REQ-61
 * **Use cases:** UC-11
-* **Signer:** Program Admin  
-* **Accounts:** bootstrap admin (signer, mutable payer), market PDA (init), configured collateral and USDC mints, collateral Token-2022 program, classic SPL Token program, fixed treasury wallet, canonical System Program. Validate deployment-pinned bootstrap key and supplied mint owners/decimals.
-* **CPIs:** System Program account creation for market; validate mint/program/treasury identities before committing initialization.  
-* **Errors:** Unauthorized, InvalidMint, InvalidTokenProgram, InvalidParams, InvalidConfiguration, MarketAlreadyInitialized
-* **Off-chain:** App indexes the oracle for previews of loan quotes
+* **Signer:** Deployment-authorized bootstrap operator/payer
+* **Accounts:** Bootstrap (signer/mutable), Market and TestOracle PDAs (init), pinned mock mints/programs, issuer/publisher/treasury identities, pinned executable test-swap program and initialized TestVenue/reserves, System Program. Validate manifest identities, venue fields/owner/PDAs, mock profiles and tighter limits.
+* **Behavior:** Create Market/TestOracle, request_seq=0, apply initial fee/LTV/buffer/pause values, authenticate all immutable identities and initial feed observation.
+* **CPIs:** System creation for Market/TestOracle; no token transfer.
+* **Errors:** Unauthorized, MarketAlreadyInitialized, InvalidConfiguration, InvalidMint, InvalidTokenProgram, InvalidVenue
 
-**IX-02 · set\_market\_params**
+### IX-02 · set_market_params
 
-* **ID and handler:** IX-02, set\_market\_params(). Arguments: max\_ltv, fee\_bps, feed\_id, volatility\_buffer\_bps, paused  
-* **Implements:** REQ-23, REQ-28  
+* **Arguments:** fee_bps: u16, max_ltv_bps: u16, volatility_buffer_bps: u16, paused: bool
+* **Implements:** REQ-23, REQ-28, REQ-61
 * **Use cases:** UC-11
-* **Signer:** Program Admin  
-* **Accounts:** admin (signer), market (mutable). Only mutable risk/fee/oracle/pause fields may change; asset/program/decimal identities and treasury are immutable.
-* **CPIs:** None  
-* **Errors:** Unauthorized, InvalidParams, InvalidConfiguration
-* **Off-chain:** App indexes the oracle for generating loan quotes and valuing collateral
+* **Signer:** Stored admin
+* **Accounts:** Admin signer and mutable Market.
+* **Behavior:** Only the four named mutable fields change atomically; bounds enforced, accepted loans untouched.
+* **CPIs:** None.
+* **Errors:** Unauthorized, InvalidConfiguration
 
-**IX-03 · set\_paused**
+### IX-03 · set_paused
 
-* **ID and handler:** IX-03, set\_paused(). Arguments: paused: bool  
-* **Implements:** REQ-23  
+* **Arguments:** paused: bool
+* **Implements:** REQ-23, REQ-61
 * **Use cases:** UC-11
-* **Signer:** Program Admin  
-* **Accounts:** admin (signer, mutable); market (mutable)  
-* **CPIs:** None  
-* **Errors:** Unauthorized. Repeating the current pause value succeeds without changing it.
-* **Off-chain:** UI shows market as available / unavailable
+* **Signer:** Stored admin
+* **Accounts:** Admin signer and mutable Market.
+* **Behavior:** Set pause idempotently; no other field changes.
+* **CPIs:** None.
+* **Errors:** Unauthorized
 
-**IX-04 · create\_request**
+### IX-04 · create_request
 
-* **ID and handler:** IX-04, create\_request(). Arguments: collateral\_units: u64, loan\_amount: u64, duration_seconds: u64  
-* **Implements:** REQ-13, REQ-14, REQ-22, REQ-27, REQ-29  
+* **Arguments:** expected_request_id: u64, collateral_amount: u64, principal: u64, term_rate_bps: u16, duration_seconds: u64
+* **Implements:** REQ-13, REQ-14, REQ-22, REQ-27, REQ-28, REQ-29, REQ-36, REQ-44, REQ-50, REQ-51, REQ-60
 * **Use cases:** UC-01, UC-02, UC-12
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market (mutable if sequence allocation is used), request PDA (init), canonical System Program; oracle accounts required by the quote design remain pending. Bind request.market and borrower; request-ID allocation remains pending.
-* **CPIs:** System Program request-account creation paid by borrower.  
-* **Errors:** InvalidAmount, InvalidDuration, InvalidInterestRate, InvalidConfiguration, LtvExceeded, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale
-* **Off-chain:** UI is updated to list the open requests
+* **Signer:** Borrower/payer
+* **Accounts:** Borrower signer/mutable, mutable Market counter, pinned TestOracle, new request PDA, collateral/USDC mints for profile/decimal validation, System Program.
+* **Behavior:** Unpaused initialized market, valid inputs and fresh feed; calculate preview eligibility, reject over-cap principal, allocate current counter checked and create immutable Open request.
+* **CPIs:** System request-account creation.
+* **Errors:** MarketPaused, RequestIdMismatch, InvalidAmount, InvalidDuration, InvalidInterestRate, LtvExceeded, oracle errors, ArithmeticError
 
-**IX-05 · accept\_and\_deposit**
+### IX-05 · accept_and_deposit
 
-* **ID and handler:** IX-05, accept\_and\_deposit(). Arguments: max\_loan: u64  
-* **Implements:** REQ-13, REQ-14, REQ-27, REQ-29  
+* **Arguments:** expected_terms: TermsV1
+* **Implements:** REQ-13, REQ-14, REQ-27, REQ-29, REQ-36, REQ-39, REQ-44, REQ-45, REQ-46, REQ-50, REQ-51, REQ-52, REQ-57, REQ-59
 * **Use cases:** UC-03, UC-12
-* **Transition:** Open request → Accepted loan; atomic collateral deposit and terms acceptance.
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market, request (mutable), loan (init), borrower collateral source, loan collateral vault (init), per-loan authority PDA, collateral mint, collateral Token-2022 program, canonical System Program. Initialize loan-market-request relationships and record each protocol account payer; extension-specific creation accounts remain pending.
-* **CPIs:** Create program loan/vault accounts using canonical programs, then Token-2022 transfer_checked (borrower source → loan collateral vault). Atomic creation, deposit and acceptance; extension sizing/handling remains pending in V-13.
-* **Errors:** Unauthorized, InvalidState, RequestExpired, InvalidAmount, LtvExceeded, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
-* **Off-chain:** UI shows computed terms for borrower confirmation before signing.
+* **Signer:** Recorded borrower/payer
+* **Accounts:** Borrower signer/mutable, Market, pinned TestOracle, mutable Open request, new Loan and collateral-vault PDAs, loan authority PDA, borrower collateral source, collateral mint/Token-2022, System Program.
+* **Behavior:** Recompute/compare every term, check current LTV/profile, transfer exact Q; request Accepted, Loan Accepted, accepted_at and funding_deadline stored. Planned USDC/receipt PDA addresses may be derived but accounts are not created yet.
+* **CPIs:** Create Loan/collateral vault with ImmutableOwner; Token-2022 transfer_checked from borrower source. Verify exact source debit/vault credit.
+* **Errors:** Unauthorized, MarketPaused, InvalidState, TermsMismatch, LtvExceeded, InvalidCollateralProfile, oracle/input errors
 
-**IX-06 · refresh\_oracle**
+### IX-06 · refresh_oracle
 
-* **ID and handler:** IX-06, refresh\_oracle(). Arguments: none  
-* **Implements:** REQ-27  
+* **Arguments:** price_units: u64, confidence_units: u64
+* **Implements:** REQ-27, REQ-29, REQ-53
 * **Use cases:** UC-13
-* **Signer:** anyone  
-* **Accounts:** market (mutable); spcx\_mint  
-* **CPIs:** None  
-* **Errors:** OracleUnavailable, OracleInvalid, OracleStale, InvalidConfiguration
-* **Off-chain:** Raise health alert on invalid response
+* **Signer:** Pinned publisher
+* **Accounts:** Publisher signer, Market, mutable TestOracle PDA.
+* **Behavior:** Validate publisher/owner/market and observation bounds; assign published_at from Clock and update atomically. Allowed while paused; invalid update preserves prior observation.
+* **CPIs:** None; this is the authenticated test feed, not a production-oracle CPI.
+* **Errors:** Unauthorized, InvalidAccount, OracleInvalid
 
-**IX-07 · close\_request**
+### IX-07 · close_request
 
-* **ID and handler:** IX-07, close\_request(). Arguments: none  
-* **Implements:** REQ-15  
+* **Arguments:** none
+* **Implements:** REQ-15, REQ-29, REQ-36, REQ-39, REQ-44, REQ-45, REQ-47, REQ-48, REQ-57, REQ-59
 * **Use cases:** UC-04
-* **Transition:** Open → Cancelled, or Accepted loan → Cancelled with collateral return; never funded loans.
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market, request (mutable), associated Accepted loan if any, loan collateral vault, borrower canonical collateral ATA, collateral mint, loan authority PDA, Token-2022 program, canonical System and Associated Token Programs. Draft cancellation has no loan vault or collateral payout.
-* **CPIs:** If accepted, Token-2022 transfer_checked (loan collateral vault → borrower canonical collateral ATA); create missing ATA at borrower expense. Draft cancellation has no collateral transfer.
-* **Errors:** Unauthorized, InvalidState (funded or already cancelled); token CPI errors
-* **Off-chain:** UI removes the loan request from open requests
+* **Signer:** Recorded borrower/payer
+* **Accounts:** Borrower signer/mutable, Market, mutable request; for Accepted also its mutable Loan, collateral vault/mint/Token-2022/authority and borrower collateral ATA; System/Associated Token Programs if ATA creation needed. Draft branch omits loan/token accounts.
+* **Behavior:** Cancel Open draft without transfer, or Accepted unfunded loan with exact Q return and both records Cancelled. Never funded loan. Does not close records or distribute donated excess; IX-17 does that after obligations resolve.
+* **CPIs:** Accepted branch creates missing borrower ATA and returns exactly Q.
+* **Errors:** Unauthorized, InvalidState, collateral/token errors
 
-**IX-08 · fund\_loan**
+### IX-08 · fund_loan
 
-* **ID and handler:** IX-08, fund\_loan(). Arguments: expected\_collateral: u64, expected_duration_seconds: u64, expected\_fee: u64  
-* **Implements:** REQ-17, REQ-27, REQ-29  
+* **Arguments:** expected_terms: TermsV1
+* **Implements:** REQ-14, REQ-17, REQ-27, REQ-29, REQ-36, REQ-39, REQ-44, REQ-45, REQ-46, REQ-48, REQ-50, REQ-52, REQ-57, REQ-59
 * **Use cases:** UC-05
-* **Transition:** Accepted → Funded; funding_deadline guard; sets funded_at and draw_deadline.
-* **Signer:** lender  
-* **Accounts:** lender (signer, mutable payer), market, accepted request/loan, lender USDC source, loan USDC vault (init if absent), collateral vault for custody checks, both asset mints/programs, loan authority PDA, distinct receipt mint (init), original lender receipt ATA, receipt mint authority PDA, canonical System and Associated Token Programs. Bind receipt mint to loan; record protocol-account payers.
-* **CPIs:** Create needed protocol accounts/receipt ATA; classic SPL transfer_checked (lender source → loan USDC vault); initialize distinct receipt mint (0 decimals), mint exactly one to original lender receipt ATA and set mint authority None. All steps are atomic. Record original_lender from funding signer and receipt_mint on loan; transfer/burn never changes creditor.
-* **Errors:** InvalidState, RequestExpired, TermsMismatch, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
-* **Off-chain:** UI shows loan funded, notification sent to borrower
+* **Signer:** Funding lender/payer
+* **Accounts:** Lender signer/mutable, Market, pinned TestOracle, associated request and mutable Accepted Loan, collateral vault/mint for custody/profile, new USDC vault, lender USDC source, USDC mint/classic SPL, new receipt mint and lender receipt ATA, loan authority, System/Associated Token Programs.
+* **Behavior:** Accepted, before deadline, unpaused; compare stored terms; current LTV/buffer and mock profile valid; create debt vault/receipt; principal transfer and receipt issuance atomic; record original lender/payers/bumps, Funded and draw deadline. Do not recalculate accepted interest/fee.
+* **CPIs:** Classic SPL transfer_checked P; initialize zero-decimal receipt with freeze authority None, mint one using loan authority, revoke mint authority.
+* **Errors:** InvalidState, MarketPaused, RequestExpired, TermsMismatch, LtvExceeded, InvalidCollateralProfile, oracle/token errors
 
-**IX-09 · draw\_down**
+### IX-09 · draw_down
 
-* **ID and handler:** IX-09, draw\_down(). Arguments: expected\_collateral: u64, expected_duration_seconds: u64, expected\_fee: u64  
-* **Implements:** REQ-16, REQ-24, REQ-27, REQ-29  
+* **Arguments:** expected_terms: TermsV1
+* **Implements:** REQ-16, REQ-24, REQ-27, REQ-29, REQ-36, REQ-37, REQ-38, REQ-39, REQ-45, REQ-47, REQ-48, REQ-56, REQ-59
 * **Use cases:** UC-06
-* **Transition:** Funded → Active; sets drawn_at and maturity only after successful drawdown.
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market, loan (mutable), loan USDC and collateral vaults, borrower canonical USDC ATA, configured collateral/USDC mints and programs, loan authority PDA, canonical System and Associated Token Programs; oracle accounts remain pending.
-* **CPIs:** transfer\_checked (vault \-\> borrower)  
-* **Errors:** Unauthorized, InvalidState (including already drawn), CollateralNotSecured, DrawdownExpired, TermsMismatch, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
-* **Off-chain:** UI shows loan as drawn
+* **Signer:** Recorded borrower/payer
+* **Accounts:** Borrower signer/mutable, Market, pinned TestOracle, mutable Loan, both vaults and configured mints/programs, loan authority, borrower USDC ATA, System/Associated Token Programs.
+* **Behavior:** Funded, before deadline, expected terms match, fresh feed, recorded Q secured and original profile valid; no LTV gate; transfer exact P, then Active/drawn_at/maturity. Allowed while paused.
+* **CPIs:** Create missing USDC ATA; classic SPL transfer_checked P, verify exact debit/credit.
+* **Errors:** Unauthorized, InvalidState, DrawdownExpired, TermsMismatch, CollateralNotSecured, InvalidCollateralProfile, oracle/token errors
 
-**IX-10 · refund\_expired**
+### IX-10 · refund_expired
 
-* **ID and handler:** IX-10, refund\_expired(). Arguments: none  
-* **Implements:** REQ-25, REQ-29  
+* **Arguments:** none
+* **Implements:** REQ-25, REQ-29, REQ-36, REQ-38, REQ-39, REQ-45, REQ-47, REQ-48, REQ-57, REQ-59
 * **Use cases:** UC-14
-* **Transition:** Funded → Refunded; return collateral/principal and extinguish recorded entitlement atomically.
-* **Signer:** Either recorded borrower or original lender; no co-signature required.
-* **Receipt policy:** No receipt account, holder signature or burn is required; surviving receipt has no financial rights.
-* **Accounts:** caller (borrower or original lender; signer, mutable payer), market, loan (mutable), loan USDC/collateral vaults, both configured mints and programs, original lender canonical USDC ATA, borrower canonical collateral ATA, loan authority PDA, canonical System and Associated Token Programs. No recipient co-signature or receipt account.
-* **CPIs:** transfer_checked (collateral vault → borrower, USDC vault → original lender); rent returned only by IX-17. No receipt CPI.
-* **Errors:** Unauthorized, InvalidState (drawn or already refunded), DrawdownWindowOpen; token CPI errors
-* **Off-chain:** UI shows loan refunded and collateral returned
+* **Signer:** Recorded borrower or original lender independently; actor pays
+* **Accounts:** Caller signer/mutable, Market, mutable Funded Loan, both vaults/mints/programs, loan authority, original lender USDC ATA and borrower collateral ATA, System/Associated Token Programs. No other party signature or receipt.
+* **Behavior:** At/after deadline, never drawn; return P and Q exactly and mark financial/collateral obligations resolved, Refunded. No interest/fee or oracle/profile-equality gate.
+* **CPIs:** Create missing ATAs; checked classic SPL and Token-2022 transfers; no receipt CPI.
+* **Errors:** Unauthorized, InvalidState, DrawdownWindowOpen, token/postcondition errors
 
-**IX-11 · repay**
+### IX-11 · repay
 
-* **ID and handler:** IX-11, repay(). Arguments: none  
-* **Implements:** REQ-18, REQ-21, REQ-29  
+* **Arguments:** none
+* **Implements:** REQ-18, REQ-21, REQ-29, REQ-36, REQ-40, REQ-45, REQ-47, REQ-48, REQ-49, REQ-51, REQ-57, REQ-59
 * **Use cases:** UC-07
-* **Transition:** Active → Repaid at or before maturity; full fixed repayment only.
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market, loan (mutable), borrower USDC source, loan USDC/collateral vaults, treasury wallet and canonical USDC ATA, borrower canonical collateral ATA, both configured mints and programs, loan authority PDA, canonical System and Associated Token Programs.
-* **CPIs:** transfer_checked (borrower → USDC vault for principal + interest; borrower → treasury for fee; collateral vault → borrower). All succeed atomically.
-* **Errors:** Unauthorized, InvalidState (including already repaid), InvalidRepaymentAmount, RepaymentExpired; token CPI errors
-* **Off-chain:** UI shows exact repay amount including fees and interest
+* **Signer:** Recorded borrower/payer
+* **Accounts:** Borrower signer/mutable, Market, mutable Active Loan, borrower USDC source, both vaults/mints/programs, treasury USDC ATA, borrower collateral ATA, loan authority, System/Associated Token Programs.
+* **Behavior:** Active at/before maturity, exact stored due; principal+interest into loan vault, stored fee to treasury, Q returned; Repaid with lender entitlement. Oracle/profile-equality independent and available while paused; every movement must succeed exactly.
+* **CPIs:** Create needed ATAs; checked transfers. Zero fee requires no fee transfer.
+* **Errors:** Unauthorized, InvalidState, RepaymentExpired, insufficient funds/token/postcondition errors
 
-**IX-12 · claim\_repay**
+### IX-12 · claim_repay
 
-* **ID and handler:** IX-12, claim\_repay(). Arguments: none  
-* **Implements:** REQ-19, REQ-29  
+* **Arguments:** none
+* **Implements:** REQ-19, REQ-29, REQ-36, REQ-41, REQ-43, REQ-47, REQ-48
 * **Use cases:** UC-08
-* **Transition:** Repaid → Settled after payment consumes the lender entitlement and all obligations are resolved.
-* **Signer:** Recorded original lender.
-* **Accounts:** original lender (signer, mutable payer), market, loan (mutable), loan USDC vault, original lender canonical USDC ATA, USDC mint, loan authority PDA, classic SPL Token program, canonical System and Associated Token Programs. No receipt account.
-* **CPIs:** transfer_checked (loan USDC vault → original lender canonical USDC ATA); atomically consume recorded entitlement. No receipt burn.
-* **Errors:** Unauthorized, InvalidState, AlreadyClaimed; token CPI errors
-* **Off-chain:** UI shows repayment amount including interest claimable by lender
+* **Signer:** Original lender/payer
+* **Accounts:** Original lender signer/mutable, Market, mutable Repaid Loan, USDC vault/mint/classic SPL/loan authority, lender USDC ATA, System/Associated Token Programs. No receipt/collateral/oracle accounts.
+* **Behavior:** Pay positive unresolved lender allocation once, set lender_resolved; enter Settled when all financial obligations resolve.
+* **CPIs:** Create ATA if absent; exact classic SPL transfer.
+* **Errors:** Unauthorized, InvalidState, AlreadyClaimed, token/postcondition errors
 
-**IX-13 · settle\_default**
+### IX-13 · settle_default
 
-* **ID and handler:** IX-13, settle\_default(). Arguments: min\_proceeds: u64  
-* **Implements:** REQ-20, REQ-30, REQ-29  
+* **Arguments:** min_proceeds: u64
+* **Implements:** REQ-20, REQ-27, REQ-29, REQ-30, REQ-36, REQ-45, REQ-46, REQ-49, REQ-51, REQ-54, REQ-55, REQ-57, REQ-59, REQ-63
 * **Use cases:** UC-09
-* **Transition:** Defaulted → Liquidated after successful sale/allocation; directly to Settled if all entitlements are resolved. Automatically resolve zero entitlements and record losses.
-* **Signer:** Recorded original lender  
-* **Accounts:** original lender (signer, mutable payer), market, loan (mutable), loan collateral/USDC vaults, configured mints/programs, treasury wallet and canonical USDC ATA, loan authority PDA, canonical System and Associated Token Programs. Approved swap program and route/extension accounts remain pending.
-* **CPIs:** Validated swap (collateral vault → configured USDC vault), then allocated fee → treasury. Include route accounts, configured mints, PDA authority, treasury and pinned token programs; exact route constraints remain pending in V-08.
-* **Errors:** Unauthorized, InvalidState, LoanNotMatured, InsufficientProceeds; swap/token CPI errors. Liquidation oracle and swap route policy remain pending in V-08.
-* **Off-chain:** UI shows settlement result
+* **Signer:** Original lender/payer
+* **Accounts:** Lender signer/mutable, Market, pinned TestOracle, mutable Defaulted Loan, both vaults/mints/programs and loan authority, pinned executable test-swap program/TestVenue/venue authority/reserves, treasury USDC ATA, System/Associated Token Programs.
+* **Behavior:** Fresh feed, Defaulted; compute effective_min independently; snapshot balances, invoke exact-Q swap, reload/verify exact input and USDC delta >= floor; allocate/record losses, pay allocated fee; Liquidated or directly Settled. Changed issuer authority alone is not an exit gate.
+* **CPIs:** Signed VX-03 CPI with loan authority; treasury fee transfer if positive; all steps/postconditions atomic.
+* **Errors:** Unauthorized, InvalidState, InvalidVenue, oracle errors, InsufficientProceeds, insufficient reserve/token/postcondition errors
 
-**IX-14 · claim\_proceeds**
+### IX-14 · claim_proceeds
 
-* **ID and handler:** IX-14, claim\_proceeds(). Arguments: none  
-* **Implements:** REQ-31, REQ-29  
+* **Arguments:** none
+* **Implements:** REQ-29, REQ-31, REQ-36, REQ-41, REQ-43, REQ-47, REQ-48
 * **Use cases:** UC-10
-* **Transition:** Liquidated → Liquidated or Settled; atomically pay and resolve only the lender entitlement. Zero recovery was already resolved at sale.
-* **Signer:** Recorded original lender.
-* **Accounts:** original lender (signer, mutable payer), market, loan (mutable), loan USDC vault, original lender canonical USDC ATA, USDC mint, loan authority PDA, classic SPL Token program, canonical System and Associated Token Programs. No receipt account.
-* **CPIs:** transfer_checked (loan USDC vault → original lender canonical USDC ATA); atomically consume recorded entitlement. No receipt burn.
-* **Errors:** Unauthorized, InvalidState, AlreadyClaimed; token CPI errors
-* **Off-chain:** UI shows settlement result
+* **Signer:** Original lender/payer
+* **Accounts:** Original lender signer/mutable, Market, mutable Liquidated Loan, USDC vault/mint/classic SPL/loan authority, lender USDC ATA, System/Associated Token Programs.
+* **Behavior:** Pay positive unresolved recorded recovery once; zero recovery already resolved at sale; other claim remains independent; Settled if last obligation.
+* **CPIs:** Create ATA if absent; exact classic SPL transfer; no receipt burn.
+* **Errors:** Unauthorized, InvalidState, AlreadyClaimed, token/postcondition errors
 
-**IX-15 · claim\_surplus**
+### IX-15 · claim_surplus
 
-* **ID and handler:** IX-15, claim\_surplus(). Arguments: none  
-* **Implements:** REQ-26, REQ-29  
+* **Arguments:** none
+* **Implements:** REQ-26, REQ-29, REQ-36, REQ-41, REQ-47, REQ-48
 * **Use cases:** UC-15
-* **Transition:** Liquidated → Liquidated or Settled; resolve borrower surplus only.
-* **Signer:** borrower  
-* **Accounts:** borrower (signer, mutable payer), market, loan (mutable), loan USDC vault, borrower canonical USDC ATA, USDC mint, loan authority PDA, classic SPL Token program, canonical System and Associated Token Programs.
-* **CPIs:** transfer_checked (USDC vault → recorded borrower canonical USDC ATA); include USDC mint, PDA authority and classic SPL Token program.
-* **Errors:** Unauthorized, InvalidState, NoSurplus, AlreadyClaimed; token CPI errors
-* **Off-chain:** UI shows settlement result
+* **Signer:** Borrower/payer
+* **Accounts:** Borrower signer/mutable, Market, mutable Liquidated Loan, USDC vault/mint/classic SPL/loan authority, borrower USDC ATA, System/Associated Token Programs.
+* **Behavior:** Pay positive unresolved recorded surplus once; zero surplus already resolved; independent claim order; Settled if last obligation.
+* **CPIs:** Create ATA if absent; exact classic SPL transfer.
+* **Errors:** Unauthorized, InvalidState, AlreadyClaimed, NoSurplus, token/postcondition errors
 
-**IX-16 · mark_default**
+### IX-16 · mark_default
 
-* **ID and handler:** IX-16, mark_default(). Arguments: none
+* **Arguments:** none
 * **Implements:** REQ-20, REQ-29, REQ-36, REQ-40
 * **Use cases:** UC-09
 * **Signer:** Anyone
-* **Accounts:** caller (signer), market, loan (mutable); validate program ownership and loan-market binding.
-* **Transition:** Active → Defaulted, only when Clock.unix_timestamp > maturity.
-* **CPIs:** None; no oracle or asset movement needed.
+* **Accounts:** Caller signer, Market, mutable Loan; authenticate loan-market relationship.
+* **Behavior:** Only Active and now > maturity; enter Defaulted without token/oracle dependency.
+* **CPIs:** None.
 * **Errors:** InvalidState, LoanNotMatured
 
-**IX-17 · close_resolved**
+### IX-17 · close_resolved
 
-* **ID and handler:** IX-17, close_resolved(). Arguments: none
-* **Implements:** REQ-29, REQ-41, REQ-42
+* **Arguments:** none
+* **Implements:** REQ-29, REQ-36, REQ-41, REQ-42, REQ-45, REQ-47, REQ-48, REQ-57, REQ-58, REQ-59, REQ-60
 * **Use cases:** UC-16
-* **Signer:** Anyone
-* **Accounts:** caller (signer), market, terminal request/loan records, associated empty loan vaults, recorded protocol-account rent recipients, loan authority PDA, pinned collateral Token-2022 and classic SPL Token programs. Validate each rent recipient against the corresponding recorded payer. No recipient-owned ATAs or receipt accounts are closed.
-* **Transition:** Delete only Cancelled, Refunded or Settled records satisfying closure invariant; no reopening or identifier reuse.
-* **CPIs:** Close empty token vaults to recorded payers; return program-account rent to recorded payers. No authority to redirect residual tokens. Receipt mint/token accounts are independent of this cleanup; outstanding receipt supply cannot block it.
-* **Errors:** InvalidState, OutstandingObligations, VaultNotEmpty, InvalidAccount
+* **Signer:** Anyone; caller pays missing ATA creation
+* **Accounts:** Caller signer/mutable, Market, cancelled request or terminal Loan with associated request, created vaults/mints/programs and loan authority, borrower collateral/USDC ATAs, recorded record/vault rent payers, System/Associated Token Programs. Omit vaults never created.
+* **Behavior:** Require Cancelled/Refunded/Settled and all claims/fees/collateral obligations resolved; sweep remaining configured balances as borrower gifts; close zero vaults and records to their payers. Never close Market/TestOracle, user ATAs or receipt mint/accounts.
+* **CPIs:** Create needed borrower ATAs; checked sweeps; close empty token vaults; close lending records. Any failure rolls entire cleanup back.
+* **Errors:** InvalidState, OutstandingObligations, InvalidAccount, token/postcondition errors
 
-### Accounts
 
-These are specification models, not final serialized layouts. Fields represent settled identity/ownership constraints; PDA seeds, bumps, request-ID allocation, extension-dependent sizing and terms-version encoding remain pending.
+## Account layouts and encoding
+
+Lending records use Anchor's standard eight-byte account discriminator followed by Borsh fields **in the order below**. Account enums use one-byte variant indices in listed order; bool is one byte; Pubkey is 32 bytes; numeric fields use their stated fixed widths. Schema/terms version = 1. Reject unknown versions. Options use Borsh's one-byte tag plus value, with maximum space allocated upfront using `InitSpace`; no reallocations, unbounded collections or variable strings. `TermsV1` is a nested value/instruction argument without an account discriminator. Its ordered fields are the exact comparison contract; no hash-only or off-chain signature scheme.
 
 ```rust
+use anchor_lang::prelude::*;
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace)]
+pub enum RequestStatus { Open, Accepted, Cancelled }
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace)]
+pub enum LoanState {
+    Accepted, Funded, Active, Repaid, Defaulted, Liquidated, Cancelled, Refunded, Settled,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace)]
+pub struct TermsV1 {
+    pub version: u8,
+    pub collateral_amount: u64,
+    pub principal: u64,
+    pub term_rate_bps: u16,
+    pub interest: u64,
+    pub fee_bps: u16,
+    pub fee: u64,
+    pub duration_seconds: u64,
+    pub repayment_total: u64,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace)]
+pub struct InitLimitsV1 {
+    pub min_duration_seconds: u64,
+    pub max_duration_seconds: u64,
+    pub min_principal: u64,
+    pub max_principal: u64,
+    pub max_collateral: u64,
+    pub max_term_rate_bps: u16,
+    pub max_fee_bps: u16,
+}
+
+#[account]
+#[derive(InitSpace)]
 pub struct Market {
-    pub admin: Pubkey, // Initial value is authorized bootstrap signer.
-    pub collateral_mint: Pubkey, // Immutable.
-    pub collateral_token_program: Pubkey, // Immutable Token-2022 identity.
-    pub collateral_decimals: u8, // Immutable; Mock SPCX = 6.
-    pub usdc_mint: Pubkey, // Immutable.
-    pub usdc_token_program: Pubkey, // Immutable classic SPL Token identity.
-    pub usdc_decimals: u8, // Immutable, validated against mint.
-    pub receipt_token_program: Pubkey, // Classic SPL Token, not caller-selectable.
-    pub treasury_wallet: Pubkey, // Immutable; derive canonical USDC ATA.
+    pub schema_version: u8,
+    pub market_id: u64,
+    pub admin: Pubkey,
+    pub mock_issuer: Pubkey,
+    pub oracle_publisher: Pubkey,
+    pub treasury_wallet: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub usdc_mint: Pubkey,
+    pub collateral_token_program: Pubkey,
+    pub usdc_token_program: Pubkey,
+    pub oracle: Pubkey,
+    pub swap_program: Pubkey,
+    pub venue: Pubkey,
     pub rent_payer: Pubkey,
-    pub feed_id: [u8; 32],
+    pub collateral_decimals: u8,
+    pub usdc_decimals: u8,
+    pub limits: InitLimitsV1,
+    pub request_seq: u64,
+    pub max_ltv_bps: u16,
     pub volatility_buffer_bps: u16,
     pub fee_bps: u16,
-    pub max_loan_cap: u64,
-    pub ltv_tiers: [u16; 3], // Pending scalar-versus-tiers decision.
     pub paused: bool,
-    pub oracle_status: OracleStatus,
-    pub last_price: u64,
-    pub last_conf: u64,
-    pub last_publish: i64,
-    pub request_seq: u64,
-    pub loan_seq: u64,
-    pub drawdown_window_seconds: u64, // Initial version: 86,400.
-    pub funding_window_seconds: u64, // Initial version: 604,800.
+    pub oracle_max_age_seconds: u64,
+    pub max_confidence_bps: u16,
+    pub max_price_units: u64,
+    pub min_proceeds_bps: u16,
+    pub funding_window_seconds: u64,
+    pub drawdown_window_seconds: u64,
     pub bump: u8,
 }
 
+#[account]
+#[derive(InitSpace)]
+pub struct TestOracle {
+    pub schema_version: u8,
+    pub market: Pubkey,
+    pub publisher: Pubkey,
+    pub rent_payer: Pubkey,
+    pub price_units: u64,
+    pub confidence_units: u64,
+    pub published_at: i64,
+    pub has_observation: bool,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
 pub struct LoanRequest {
+    pub schema_version: u8,
     pub market: Pubkey,
     pub borrower: Pubkey,
-    pub request_id: u64, // Allocation scheme pending; identifiers cannot reopen loans.
+    pub request_id: u64,
     pub collateral_amount: u64,
-    pub loan_amount: u64,
-    pub interest_rate_bps: u16,
+    pub principal: u64,
+    pub term_rate_bps: u16,
     pub duration_seconds: u64,
-    pub loan: Option<Pubkey>, // One accepted loan per request.
+    pub loan: Option<Pubkey>,
     pub rent_payer: Pubkey,
-    pub status: RequestStatus, // Open, Accepted, Cancelled.
+    pub status: RequestStatus,
     pub bump: u8,
 }
 
+#[account]
+#[derive(InitSpace)]
 pub struct Loan {
+    pub schema_version: u8,
     pub market: Pubkey,
     pub request: Pubkey,
     pub borrower: Pubkey,
-    pub original_lender: Pubkey, // Immutable funding signer; unset until funded.
-    pub collateral_vault: Pubkey, // Validate per-loan derivation, mint and authority.
+    pub original_lender: Option<Pubkey>,
+    pub terms: TermsV1,
+    pub collateral_vault: Pubkey,
     pub usdc_vault: Pubkey,
-    pub vault_authority: Pubkey, // Exclusive per-loan program-controlled PDA.
-    pub receipt_mint: Option<Pubkey>, // Distinct mint created on funding.
+    pub vault_authority: Pubkey,
+    pub receipt_mint: Option<Pubkey>,
     pub rent_payer: Pubkey,
     pub collateral_vault_rent_payer: Pubkey,
-    pub usdc_vault_rent_payer: Option<Pubkey>, // Record when created.
-    pub collateral_amount: u64,
-    pub principal: u64,
-    pub interest: u64,
-    pub fee: u64,
-    pub duration_seconds: u64,
+    pub usdc_vault_rent_payer: Option<Pubkey>,
     pub accepted_at: i64,
     pub funding_deadline: i64,
     pub funded_at: Option<i64>,
     pub drawn_at: Option<i64>,
     pub maturity: Option<i64>,
     pub draw_deadline: Option<i64>,
-    pub state: LoanState, // Accepted, Funded, Active, Repaid, Defaulted,
-                         // Liquidated, Cancelled, Refunded, Settled.
+    pub state: LoanState,
     pub lender_entitlement: u64,
     pub lender_resolved: bool,
+    pub surplus: u64,
     pub surplus_resolved: bool,
     pub fee_paid: u64,
+    pub fee_resolved: bool,
     pub collateral_resolved: bool,
     pub principal_loss: u64,
     pub interest_loss: u64,
     pub sale_proceeds: u64,
-    pub surplus: u64,
     pub bump: u8,
+    pub authority_bump: u8,
+    pub collateral_vault_bump: u8,
+    pub usdc_vault_bump: Option<u8>,
+    pub receipt_mint_bump: Option<u8>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct TestVenue {
+    pub schema_version: u8,
+    pub venue_id: u64,
+    pub operator: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub usdc_mint: Pubkey,
+    pub collateral_token_program: Pubkey,
+    pub usdc_token_program: Pubkey,
+    pub authority: Pubkey,
+    pub collateral_reserve: Pubkey,
+    pub usdc_reserve: Pubkey,
+    pub rent_payer: Pubkey,
+    pub price_units: u64,
+    pub bump: u8,
+    pub authority_bump: u8,
+    pub collateral_reserve_bump: u8,
+    pub usdc_reserve_bump: u8,
 }
 ```
 
-Receipt mint supply/burn state is not a claim or loan-closure condition. Receipt token accounts and surviving mint accounts remain independent of loan cleanup. Deployment bootstrap key enforcement and exact vault/mint PDA bumps must be specified in the deployment and derivation scheme; storing a caller-supplied address alone is not validation.
+`init_market` receives `market_id`, immutable tighter test limits and pinned deployment accounts; standard fixed windows/health/ratio values above are stored without mutable setters. `max_fee_bps <= 1,000`, `max_term_rate_bps <= 10,000`, `max_duration_seconds <= 604,800`, `min_duration_seconds >= 60`, `min_principal >= 1,000,000`, `max_principal <= 10,000,000,000`, and `max_collateral <= 1,000,000,000,000`, with ordered nonzero ranges. Current LTV/buffer may span 0..10,000. Current fee cannot exceed the fixed configured maximum. Other public identities are validated against the deployment profile and created account derivations. The initial default market uses the full table values; local tests may use tighter markets within these bounds.
 
-#### Acceptance scenarios for original-lender entitlement
+Optional keys/timestamps are unset only in states before their creation/event; they cannot be supplied by clients to fabricate state. Cancelled accepted loans can lack USDC/receipt accounts; cleanup only includes accounts actually created, validated through flags/Options and derivations. Open drafts have no Loan; close only the cancelled request. An accepted request is closed only with its resolved associated Loan. Market/oracle and venue/reserves remain alive for their own profile lifetime.
 
-- Transfer the receipt to another wallet: that wallet cannot claim or initiate lender-only actions; the original lender still can.
-- Destroy or omit the receipt: original lender repayment/recovery claims still succeed with valid state and unclaimed entitlement.
-- After either original-lender claim succeeds, another claim fails without transferring funds, regardless of receipt balances.
-- Borrower alone refunds an expired undrawn loan while lender is offline; lender alone can trigger the same fixed-recipient outcome. The second attempt fails.
-- Liquidation with zero recovery records the loss and resolves the lender entitlement automatically; zero surplus also resolves automatically. If no obligations remain, enter Settled without an empty claim.
-- Close a financially resolved loan with a surviving receipt: closure succeeds if vault/account cleanup conditions pass. A positive unclaimed entitlement or unexpected vault balance still blocks closure.
-- Funded drawdown succeeds during pause if its other checks pass. At maturity repayment succeeds and default marking fails; strictly afterward the inverse applies.
+Maximum allocation summary (Borsh Options allocate their maximum tagged payload):
 
-#### Acceptance scenarios for account constraints
+| Record / value | Maximum Borsh data bytes | Allocated account bytes |
+| :---- | :---- | :---- |
+| TermsV1 | 53 | Nested value; no standalone account |
+| InitLimitsV1 | 44 | Nested value; no standalone account |
+| Market | 491 | 499 (8-byte discriminator included) |
+| TestOracle | 123 | 131 (8-byte discriminator included) |
+| LoanRequest | 166 | 174 (8-byte discriminator included) |
+| Loan | 521 | 529 (8-byte discriminator included) |
+| TestVenue | 309 | 317 (8-byte discriminator included) |
+| Classic SPL USDC vault / reserve | Token-program layout | 165 |
+| Classic SPL receipt mint | Token-program layout | 82 |
+| Token-2022 collateral vault / reserve | Base account plus ImmutableOwner TLV | 170 |
 
-- Unauthorized wallet cannot initialize the canonical market; duplicate initialization fails.
-- Admin cannot replace asset mints, their programs, decimals or treasury on an existing market.
-- Loan A supplied Loan B's request, market, collateral vault, USDC vault or authority fails without changes, even when both borrowers match.
-- Wrong token program or mint account owner fails. Collateral routes through Token-2022; USDC and receipt operations route through classic SPL Token.
-- A recipient-owned noncanonical token account fails as payout destination. A canonical ATA with unexpected authority/mint/program also fails.
-- Acting signer creates a missing original lender/borrower/treasury ATA; no recipient co-signature is needed. Insufficient creation funds or a substituted ATA fails atomically.
-- Funding issues one zero-decimal loan-specific receipt and removes mint authority atomically; duplicate issuance or reissuance after burn fails.
-- Admin cannot transfer collateral or USDC outside valid loan lifecycle operations.
-- Protocol-record/vault rent goes only to recorded payer. Loan cleanup cannot close recipient ATAs or reclaim their rent for a different payer.
-- Collateral extension/authority acceptance tests remain pending with V-13; no generic Token-2022 compatibility claim is implied.
+## Acceptance coverage and implementation status
+
+The requirement table's acceptance cases are mandatory future tests, not claims that tests already exist. Test-first implementation must name tests after the requirement IDs, observe behavioral failures first, and add sequence fuzz coverage for every Rule being implemented. In particular:
+
+- Quote/fee/valuation rounding at every stage; zero and all numeric boundaries; over-cap principal rejection; exact TermsV1 mismatch; fee changes after acceptance; current LTV/buffer funding changes; funded drawdown without LTV repricing.
+- Publisher/owner/feed substitution; positive/max price and confidence bounds; age 299/300/301; future publication fixtures; failed updates preserve prior observation; recovery actions independent of feed outage.
+- All signer/PDA/cross-loan/mint/program/ATA substitutions; wrong expected counter and counter overflow; no ID reuse; canonical bumps and layout/version checks.
+- Receipt one-token issuance/revocation and no remint; original-lender claims despite transfer/burn; unilateral refund with missing recipient ATAs and correct rent payer separation.
+- Actual venue CPI, zero output, insufficient reserves, below oracle floor, caller-supplied lower/higher minimum, malicious reserve/output account substitution; failed sale retains collateral/state and is retryable.
+- Donations before/after each action never enlarge collateral value or entitlements; sale balance delta excludes prior USDC; recorded Q only is sold; terminal residuals go to borrower; outstanding claims block cleanup; failed sweep/ATA creation rolls back closure.
+- Changed mint issuer/profile blocks new exposure; possible exact recovery after authority change; incompatible transfer rollback; no unsupported extension-account forwarding or admin bypass.
+
+The existing domain module has no serialized on-chain accounts, oracle adapter or token CPIs. Its private fields and proposed transition interface need validated account adaptation when handlers are implemented. Its checked positive/representable duration check is not the market's full 60-second/7-day validation. Do not interpret existing passing tests as satisfaction of these new instruction requirements.
 
 ### Implementation and test traceability: lifecycle domain slice
 
@@ -530,10 +662,10 @@ Test-first evidence for this slice: the requirement tests compiled against behav
 
 All other requirements remain unverified by this slice. Their absent instruction-level tests are coverage gaps, not implicit passes. The unrelated counter-scaffold test has been retired; the counter code is not an implementation of lending market initialization. Requirement-named instruction tests remain necessary when the actual lending handlers are implemented.
 
-### Red-team log
 
-| ID | AI flagged | Decision | Why |
-| :---- | :---- | :---- | :---- |
-| Accounts | The interest rate is missing from loan origination | Accepted | Added interest\_rate\_bps to the LoanRequest account |
-| REQ-27 | Oracle health is undefined | Accepted | The oracle needs to specify the maximum price age to determine freshness, also the decimal prices are missing from the oracle config |
 
+## Decisions and remaining work
+
+Policy and derivation/layout decisions for this devnet profile are resolved. Remaining work is implementation, requirement-named tests/fuzzing, deployment manifest/key/mint generation, deployment, reserve funding and end-to-end testing. Actual-SPCX/production-oracle/Jupiter compatibility remains outside this milestone.
+
+The domain glossary is [GLOSSARY.md](../GLOSSARY.md). Trade-offs are recorded in [pause behavior](../docs/adr/0001-preserve-funded-drawdown-during-pause.md), [lender entitlement](../docs/adr/0002-bind-entitlement-to-original-lender.md), [custody](../docs/adr/0003-isolate-loan-custody-and-pin-payouts.md), [bootstrap](../docs/adr/0004-authorize-market-bootstrap.md), [receipts](../docs/adr/0005-issue-one-informational-receipt-per-loan.md), [asset identities](../docs/adr/0006-pin-market-assets-and-treasury.md), [token programs](../docs/adr/0007-use-token-2022-collateral-and-classic-payment-tokens.md), [controlled devnet integrations](../docs/adr/0008-use-controlled-devnet-assets-and-integrations.md), [financial rules](../docs/adr/0009-use-whole-term-rates-and-a-single-ltv.md), [quote binding](../docs/adr/0010-bind-quotes-and-check-ltv-before-funding.md), [nonreused identities](../docs/adr/0011-use-versioned-markets-and-nonreused-request-identities.md), and [unexpected assets](../docs/adr/0012-return-unexpected-vault-assets-to-borrower.md).

@@ -63,7 +63,7 @@ A controlled source of collateral prices used to exercise valuation and oracle-h
 A funded devnet exchange of **Mock SPCX** for **Mock USDC**, used to exercise actual collateral sales and settlement failures.
 
 **Volatility buffer**:
-The agreed valuation discount applied to the quoted collateral value before calculating a **Loan**'s borrowing limit.
+The **Market**'s configured discount applied to quoted collateral value before calculating a **Loan**'s borrowing limit.
 
 **Maximum LTV**:
 The **Market**'s maximum ratio of principal to collateral value after the **Volatility buffer** is applied.

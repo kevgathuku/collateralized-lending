@@ -16,7 +16,7 @@
 <text x="170" y="556" font-size="12" font-weight="600" text-anchor="middle" fill="#374151">Settled</text>
 <text x="170" y="590" font-size="9" text-anchor="middle" fill="currentColor">Zero recovery resolves automatically; record lender loss.</text>
 <text x="170" y="607" font-size="9" text-anchor="middle" fill="currentColor">Receipts convey no claim rights; burning is optional.</text>
-<text x="170" y="628" font-size="9" text-anchor="middle" fill="currentColor">Close after dues and vault assets resolve; receipts may survive.</text>
+<text x="170" y="628" font-size="9" text-anchor="middle" fill="currentColor">Resolve dues, sweep excess to borrower, then close vaults.</text>
 <text x="170" y="658" font-size="9" text-anchor="middle" fill="currentColor">Funding: within 7 days of acceptance</text>
 <text x="170" y="675" font-size="9" text-anchor="middle" fill="currentColor">Drawdown: within 24 hours of funding</text>
 <text x="170" y="692" font-size="9" text-anchor="middle" fill="currentColor">Maturity = drawn_at + duration_seconds</text>
