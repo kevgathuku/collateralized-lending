@@ -76,13 +76,13 @@ Out of Scope:
 
 | ID | Requirement | Traces to | Test |
 | :---- | :---- | :---- | :---- |
-| REQ-13 Behaviour | When a borrower submits a loan request, the program shall value the collateral using an oracle price and available liquidity (quantity \* oracle price \* (1- volatility\_buffer) | UC-01 UC-12 | Given a loan request with a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10%, the collateral shall be valued at \$11,250 |
-| REQ-14 Behaviour | When the program evaluates the loan request, it shall limit the quote to the maximum LTV configured | UC-01 UC-12 | Given a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10% and a max LTV of 50% the program shall generate a loan quote of \$5,625 |
+| REQ-13 Behaviour | When a borrower submits a loan request, the program shall value the collateral using an oracle price and available liquidity (quantity \* oracle price \* (1- volatility\_buffer) | UC-01, UC-02, UC-12 | Given a loan request with a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10%, the collateral shall be valued at \$11,250 |
+| REQ-14 Behaviour | When the program evaluates the loan request, it shall limit the quote to the maximum LTV configured | UC-01, UC-02, UC-12 | Given a collateral of 100 SPCX and an oracle price of \$125 and a volatility buffer of 10% and a max LTV of 50% the program shall generate a loan quote of \$5,625 |
 | REQ-15 Access | The program shall only allow the original borrower to cancel and redeem the collateral for an unfunded loan | UC-04 | Given Borrower A with a deposited collateral of 100 SPCX, when Borrower B tries to redeem the collateral, the request is refused and no collateral moves |
 | REQ-16 Refusal | The program shall only allow drawing down on loans with the collateral secured | UC-06 | Given no collateral is deposited, the program shall not allow drawing down  |
 | REQ-17 Behaviour | When a loan is funded, the program shall mint a lender receipt token to the lender | UC-05 | Given the lender accepts a loan quote and transfers the loan amount to the program, then the program shall mint a loan receipt token to the lender |
-| REQ-18 Behaviour | When a borrower refunds a loan, the program shall split the proceeds to the principal amount, interest, protocol fee and release the collateral | UC-07 | Given the borrower repays the loan, the funds shall be used to repay the principal, interest and fees then release the collateral to the borrower |
-| REQ-19 Access | The program shall only allow the lender receipt token holder to claim the repayment proceeds, and burn the note | UC-08 | Given the loan has been repaid, the program shall allow only allow the lender holding the lender receipt token to claim the principal and interest |
+| REQ-18 Behaviour | When a borrower repays a loan, the program shall split the proceeds to the principal amount, interest, protocol fee and release the collateral | UC-07 | Given the borrower repays the loan, the funds shall be used to repay the principal, interest and fees then release the collateral to the borrower |
+| REQ-19 Access | The program shall only allow the lender receipt token holder to claim the repayment proceeds, and burn the note | UC-08 | Given the loan has been repaid, the program shall allow only the lender holding the lender receipt token to claim the principal and interest |
 | REQ-20 Behaviour | The program shall only consider a loan to be in default when the repayment period has lapsed without repayment | UC-09 | Given a funded loan reaches the maturity date and time without payment, the loan shall enter the defaulted state, allowing seizure and sale of the collateral |
 | REQ-21 Behaviour | The program shall close the loan amount on loan repayment | UC-07 | Given a loan is successfully repaid, the program shall close the loan amount |
 | REQ-22 Behaviour | The program shall only allow accepting loan requests when configured by an admin with the program parameters  | UC-11 | When the program is configured with the Max LTV, volatility buffer, oracle feed and accepted collateral, fee, then it can allow loan requests |
@@ -90,163 +90,206 @@ Out of Scope:
 | REQ-24 Access | The program shall only allow the borrower who has deposited the collateral to draw down the loan | UC-06 | When the request is valid and the oracle is not stale and the loan is funded, the program shall allow the borrower to draw down the loan |
 | REQ-25 Behaviour | The program shall allow funded but undrawn amounts to be recovered, with the collateral being sent back to the borrower and the undrawn loan amount to be sent back to the lender | UC-14 | When the loan request is accepted and the lender has funded the loan but the loan is not drawn down after the configured drawdown window, the program shall allow refunding the undrawn amount and collateral  |
 | REQ-26 Behaviour | On collateral sale after a default, the program shall allow any remaining surplus to be claimed by the borrower | UC-15 | When a loan is defaulted and the collateral sold and all fees and interest paid, the program shall allow the borrower to claim any remaining surplus within a defined window |
-| REQ-27 Rule | The program shall only allow loan quoting when the oracle is available and healthy | UC-03UC-05UC-09UC-12UC-13 | Given the oracle is unavailable or stale, the program shall not generate an invalid loan quote, allow funding or drawdown of loans |
+| REQ-27 Rule | The program shall only allow loan quoting when the oracle is available and healthy | UC-01, UC-02, UC-03, UC-05, UC-06, UC-12, UC-13 | Given the oracle is unavailable or stale, the program shall not generate an invalid loan quote, allow funding or drawdown of loans |
+
+| REQ-28 Rule | Initialization and parameter updates shall reject invalid or incomplete configuration using the validation contract below. | UC-11 | Boundary values pass only within specified bounds; invalid input leaves configuration unchanged. |
+| REQ-29 Rule | Every instruction shall validate its authorization, accounts, inputs, and allowed state; unsuccessful instructions shall leave program state and token balances unchanged. Consumed claims and completed transitions cannot execute twice. | UC-01 through UC-15, where applicable | Wrong signer/account/mint, invalid state, arithmetic failure, insufficient funds, or failed CPI rejects atomically. Repeated successful transfers or claims cannot pay twice. |
+| REQ-30 Behaviour | Default settlement shall sell collateral and record actual recovered USDC; a sale below the transaction's minimum proceeds shall fail atomically. | UC-09 | A failed swap or proceeds below minimum leaves collateral and loan state unchanged; successful sale records actual proceeds once. Allocation policy remains pending. |
+| REQ-31 Access | Only the holder of the loan's valid receipt may claim recorded lender recovery after default settlement; successful claim burns the receipt and consumes the entitlement. | UC-10 | Wrong receipt or unsettled loan fails; successful claim pays recorded recovery once; repeat claim fails. |
+
+#### Validation and failure contract
+
+REQ-28 and REQ-29 apply alongside each instruction's listed requirements. Validate signer identity, account ownership and association, PDA authority, token mint and destination, state, and input bounds. All arithmetic must be checked; arithmetic failure returns `ArithmeticError`. Invalid account relationships return `InvalidAccount`; incorrect mints return `InvalidMint`. Missing or internally inconsistent required configuration returns `InvalidConfiguration`. The per-handler error lists below are supplemented by these common errors and by the applicable validation rows. Propagate token/swap CPI failures atomically, including insufficient balance, frozen accounts, and failed transfers. Transaction fees are outside the unchanged-token-balance guarantee.
+
+The rules below distinguish specified bounds from policy decisions still needed. A pending policy is an implementation blocker for the affected instruction; it is not permission to choose a default silently.
+
+| ID | Validation / failure case | Rule and acceptance criteria | Instructions / requirements |
+| :---- | :---- | :---- | :---- |
+| V-01 | Market configuration | LTV, fee, and volatility buffer are expressed in bps and must be within 0–10,000 inclusive; values above 10,000 fail with `InvalidParams`. Required mints/feed must identify the supported assets and provider. Reject duplicate initialization. **Pending:** stricter business bounds, scalar max LTV versus `ltv_tiers`, and configuration fields/arguments for the remaining limits. | IX-01, IX-02; REQ-22, REQ-28 |
+| V-02 | Amounts and arithmetic | Zero collateral or principal fails with `InvalidAmount`; principal above the configured cap or calculated LTV cap fails with `LtvExceeded`. Check decimal conversion, multiplication, division, and sums for overflow. **Pending:** rounding direction and supported decimal ranges. | IX-04, IX-05, IX-08; REQ-13, REQ-14, REQ-29 |
+| V-03 | Duration and interest | Reject duration outside configured inclusive minimum/maximum with `InvalidDuration`; reject interest outside configured bounds with `InvalidInterestRate`. **Pending:** duration units and limits, rate basis and limits, origination rate argument, and interest rounding. Bps notation alone does not impose a 100% interest ceiling. | IX-04, IX-05, IX-08; REQ-29 |
+| V-04 | Expiry and drawdown | Expired requests cannot be accepted/funded. Drawn loans cannot be refunded as undrawn; repeated drawdown/refund fails with `InvalidState`. **Pending:** request expiry, clock unit, deadline origin, and equality boundary for drawdown/refund. Acceptance cases must cover immediately before, at, and after each deadline. | IX-05, IX-08, IX-09, IX-10; REQ-24, REQ-25, REQ-29 |
+| V-05 | Oracle health | Reject missing data with `OracleUnavailable`, invalid feed/price/encoding with `OracleInvalid`, and data older than the permitted age with `OracleStale`. Do not trust cached Fresh status without checking observation age. **Pending:** provider verification, maximum age, confidence threshold, decimals, future-time tolerance, and whether a failed refresh records health or simply rejects. Check exact freshness boundary as well as either side. | IX-04, IX-05, IX-06, IX-08, IX-09; REQ-27 |
+| V-06 | Paused/uninitialized market | Reject new origination when market is unavailable with `MarketUnavailable`. **Pending:** explicit pause matrix for every instruction, including drawdown, refresh, repayment, refund, default settlement, and claims. Do not infer this matrix from the boolean field. | IX-01 through IX-15 as applicable; REQ-22, REQ-23, REQ-29 |
+| V-07 | Repayment and repeated calls | Repayment must cover the recorded principal, interest, and fee before releasing collateral. Repaid loan cannot be repaid or defaulted again; lender claims remain available. **Pending:** early/late repayment, exact maturity boundary, excess payment handling, and whether 'close' means state transition or account closure. Loan account cannot be closed while claims depend on it. | IX-11, IX-12; REQ-18, REQ-19, REQ-21 |
+| V-08 | Default eligibility and sale | Reject premature default with `LoanNotMatured`, repaid/settled loans with `InvalidState`, and sale proceeds below `min_proceeds` with `InsufficientProceeds`. **Pending:** maturity equality boundary, permitted settlement signer (UC-09 operator versus IX-13 lender), allowed route and slippage policy, and oracle requirements during sale. | IX-13; REQ-20, REQ-30 |
+| V-09 | Claims and receipts | Validate receipt mint/loan association and holder authority; reject invalid receipt with `InvalidReceipt`, duplicate claim with `AlreadyClaimed`, and claim before repayment/settlement with `InvalidState`. Surplus requires the recorded borrower and positive unclaimed surplus; use `Unauthorized` or `NoSurplus` otherwise. **Pending:** receipt amount/transferability, recovery allocation, surplus window and equality boundary, and disposition after expiry. | IX-12, IX-14, IX-15; REQ-19, REQ-26, REQ-31 |
+| V-10 | Terms and custody | Funding/drawdown must reject differing expected terms with `TermsMismatch`; drawdown with absent/insufficient escrowed collateral fails with `CollateralNotSecured`. Validate vault/mint/authority and recorded recipient on every asset movement. **Pending:** terms snapshot/version, lifecycle transitions, and custody account design. | IX-05, IX-07 through IX-15; REQ-16, REQ-24, REQ-29 |
+
+REQ-27 maps to quoting, funding, and drawdown as stated in its acceptance criterion. Its original UC-09 reference did not specify a liquidation oracle rule; that decision is tracked in V-08.
+
+UC-02 is an off-chain review of the quote and loan terms; it has no separate transaction handler. The mappings below identify the handlers supplying and validating that information. Existing account and CPI lists remain incomplete and must be reconciled in the lifecycle/custody work before implementation.
 
 ### Architecture
 
 **IX-01 · init\_market**
 
 * **ID and handler:** IX-01, init\_market(). Arguments: max\_ltv, fee\_bps, feed\_id, volatility\_buffer\_bps, paused  
-* **Implements:** REQ-22. Market and Oracle Setup  
+* **Implements:** REQ-22, REQ-28  
+* **Use cases:** UC-11
 * **Signer:** Program Admin  
 * **Accounts:** admin (signer, mutable); market (PDA seeds \["market", usdc\_mint\], mutable); usdc\_mint, spcx\_mint, system\_program  
 * **CPIs:** None  
-* **Errors:** None  
+* **Errors:** InvalidParams, InvalidConfiguration, MarketAlreadyInitialized
 * **Off-chain:** App indexes the oracle for previews of loan quotes
 
 **IX-02 · set\_market\_params**
 
 * **ID and handler:** IX-02, set\_market\_params(). Arguments: max\_ltv, fee\_bps, feed\_id, volatility\_buffer\_bps, paused  
-* **Implements:** REQ-23. Market and Oracle Update  
+* **Implements:** REQ-23, REQ-28  
+* **Use cases:** UC-11
 * **Signer:** Program Admin  
 * **Accounts:** admin (signer, mutable); market (mutable)  
 * **CPIs:** None  
-* **Errors:** InvalidParams (LTV above 100%, invalid oracle), Unauthorized (non-admin accounts)  
+* **Errors:** Unauthorized, InvalidParams, InvalidConfiguration
 * **Off-chain:** App indexes the oracle for generating loan quotes and valuing collateral
 
 **IX-03 · set\_paused**
 
 * **ID and handler:** IX-03, set\_paused(). Arguments: paused: bool  
-* **Implements:** REQ-23. Market Pause / Unpause  
+* **Implements:** REQ-23  
+* **Use cases:** UC-11
 * **Signer:** Program Admin  
 * **Accounts:** admin (signer, mutable); market (mutable)  
 * **CPIs:** None  
-* **Errors:** None. Should not fail if enabling and market is already paused / disabling and market is already unpaused  
+* **Errors:** Unauthorized. Repeating the current pause value succeeds without changing it.
 * **Off-chain:** UI shows market as available / unavailable
 
 **IX-04 · create\_request**
 
 * **ID and handler:** IX-04, create\_request(). Arguments: collateral\_units: u64, loan\_amount: u64, duration: u64  
-* **Implements:** REQ-13  
+* **Implements:** REQ-13, REQ-14, REQ-22, REQ-27, REQ-29  
+* **Use cases:** UC-01, UC-02, UC-12
 * **Signer:** borrower  
 * **Accounts:** borrower (signer); request PDA (seeds \[b"request", market, borrower, request\_id\], mutable), market  
 * **CPIs:** None  
-* **Errors:** InvalidDuration (duration outside allowed range), Unauthorized (non-admin accounts)  
+* **Errors:** InvalidAmount, InvalidDuration, InvalidInterestRate, InvalidConfiguration, LtvExceeded, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale
 * **Off-chain:** UI is updated to list the open requests
 
 **IX-05 · accept\_and\_deposit**
 
 * **ID and handler:** IX-05, accept\_and\_deposit(). Arguments: max\_loan: u64  
-* **Implements:** REQ-13  
+* **Implements:** REQ-13, REQ-14, REQ-27, REQ-29  
+* **Use cases:** UC-03, UC-12
 * **Signer:** borrower  
 * **Accounts:** borrower (signer); request PDA (seeds \[b"request", market, borrower, request\_id\], mutable), market  
 * **CPIs:** None  
-* **Errors:** OracleNotFresh, LtvExceeded  
+* **Errors:** Unauthorized, InvalidState, RequestExpired, InvalidAmount, LtvExceeded, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
 * **Off-chain:** UI shows computed terms for borrower confirmation before signing.
 
 **IX-06 · refresh\_oracle**
 
 * **ID and handler:** IX-06, refresh\_oracle(). Arguments: none  
-* **Implements:** REQ-13, REQ-14, REQ-27  
+* **Implements:** REQ-27  
+* **Use cases:** UC-13
 * **Signer:** anyone  
 * **Accounts:** market (mutable); spcx\_mint  
 * **CPIs:** None  
-* **Errors:** none  
+* **Errors:** OracleUnavailable, OracleInvalid, OracleStale, InvalidConfiguration
 * **Off-chain:** Raise health alert on invalid response
 
-**IX-06 · close\_request**
+**IX-07 · close\_request**
 
-* **ID and handler:** IX-06, close\_request(). Arguments: none  
+* **ID and handler:** IX-07, close\_request(). Arguments: none  
 * **Implements:** REQ-15  
+* **Use cases:** UC-04
 * **Signer:** borrower  
 * **Accounts:** borrower (mutable); spcx\_mint  
 * **CPIs:** None  
-* **Errors:** InvalidDuration (duration outside allowed range), Unauthorized (non-admin accounts)  
+* **Errors:** Unauthorized, InvalidState (funded or already cancelled); token CPI errors
 * **Off-chain:** UI removes the loan request from open requests
 
-**IX-07 · fund\_loan**
+**IX-08 · fund\_loan**
 
-* **ID and handler:** IX-07, fund\_loan(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
-* **Implements:** REQ-15  
+* **ID and handler:** IX-08, fund\_loan(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
+* **Implements:** REQ-17, REQ-27, REQ-29  
+* **Use cases:** UC-05
 * **Signer:** lender  
 * **Accounts:** lender, loan(mutable), lender\_usdc\_ata(mutable), usdc\_vault(mutable), system\_program  
 * **CPIs:** transfer\_checked (lender \-\> usdc\_vault)  
-* **Errors:** OracleNotFresh, LoanNotFundable  
+* **Errors:** InvalidState, RequestExpired, TermsMismatch, MarketUnavailable, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
 * **Off-chain:** UI shows loan funded, notification sent to borrower
 
-**IX-08 · draw\_down**
+**IX-09 · draw\_down**
 
-* **ID and handler:** IX-08, draw\_down(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
-* **Implements:** REQ-16, REQ-24  
+* **ID and handler:** IX-09, draw\_down(). Arguments: expected\_collateral: u64, maturity: i64, expected\_fee: u64  
+* **Implements:** REQ-16, REQ-24, REQ-27, REQ-29  
+* **Use cases:** UC-06
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable), system\_program  
 * **CPIs:** transfer\_checked (vault \-\> borrower)  
-* **Errors:** AlreadyDrawn  
+* **Errors:** Unauthorized, InvalidState (including already drawn), CollateralNotSecured, DrawdownExpired, TermsMismatch, OracleUnavailable, OracleInvalid, OracleStale; token CPI errors
 * **Off-chain:** UI shows loan as drawn
 
-**IX-09 · refund\_expired**
+**IX-10 · refund\_expired**
 
-* **ID and handler:** IX-09, refund\_expired(). Arguments: none  
-* **Implements:** REQ-16, REQ-24,REQ-25  
+* **ID and handler:** IX-10, refund\_expired(). Arguments: none  
+* **Implements:** REQ-25, REQ-29  
+* **Use cases:** UC-14
 * **Signer:** borrower / lender  
 * **Accounts:** loan(mutable), usdc\_vault(mutable), lender\_usdc\_ata(mutable), system\_program  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, loan\_rent \-\> borrower, usdc\_vault \-\> lender)  
-* **Errors:** LoanActive  
-* **Off-chain:** UI shows loan as drawn
+* **Errors:** Unauthorized, InvalidState (drawn or already refunded), DrawdownWindowOpen; token CPI errors
+* **Off-chain:** UI shows loan refunded and collateral returned
 
-**IX-10 · repay**
+**IX-11 · repay**
 
-* **ID and handler:** IX-10, repay(). Arguments: none  
-* **Implements:** REQ-21  
+* **ID and handler:** IX-11, repay(). Arguments: none  
+* **Implements:** REQ-18, REQ-21, REQ-29  
+* **Use cases:** UC-07
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable), treasury\_ata(mutable),collateral\_vault(mutable), borrower\_collateral\_ata(mutable)  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** LoanNotActive  
+* **Errors:** Unauthorized, InvalidState (including already repaid), InvalidRepaymentAmount; token CPI errors
 * **Off-chain:** UI shows exact repay amount including fees and interest
 
-**IX-10 · claim\_repay**
+**IX-12 · claim\_repay**
 
-* **ID and handler:** IX-10, claim\_repay(). Arguments: none  
-* **Implements:** REQ-16, REQ-24, REQ-25  
+* **ID and handler:** IX-12, claim\_repay(). Arguments: none  
+* **Implements:** REQ-19, REQ-29  
+* **Use cases:** UC-08
 * **Signer:** lender  
 * **Accounts:** lender, loan(mutable), usdc\_vault(mutable)  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** LoanNotRepaid  
+* **Errors:** InvalidState, InvalidReceipt, AlreadyClaimed; token CPI errors
 * **Off-chain:** UI shows repayment amount including interest claimable by lender
 
-**IX-11 · settle\_default**
+**IX-13 · settle\_default**
 
-* **ID and handler:** IX-11, settle\_default(). Arguments: min\_proceeds: u64  
-* **Implements:** REQ-18, REQ-19  
+* **ID and handler:** IX-13, settle\_default(). Arguments: min\_proceeds: u64  
+* **Implements:** REQ-20, REQ-30, REQ-29  
+* **Use cases:** UC-09
 * **Signer:** lender  
 * **Accounts:** lender, loan(mutable), usdc\_vault(mutable), collateral\_vault(mutable)  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** LoanNotActive  
+* **Errors:** Unauthorized, InvalidState, LoanNotMatured, InsufficientProceeds; swap/token CPI errors. Authorization and oracle policy remain pending in V-08.
 * **Off-chain:** UI shows settlement result
 
-**IX-12 · claim\_proceeds**
+**IX-14 · claim\_proceeds**
 
-* **ID and handler:** IX-12, claim\_proceeds(). Arguments: none  
-* **Implements:** REQ-18, REQ-19  
+* **ID and handler:** IX-14, claim\_proceeds(). Arguments: none  
+* **Implements:** REQ-31, REQ-29  
+* **Use cases:** UC-10
 * **Signer:** lender  
 * **Accounts:** lender, loan(mutable), usdc\_vault(mutable), collateral\_vault(mutable)  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** LoanNotActive  
+* **Errors:** InvalidState, InvalidReceipt, AlreadyClaimed; token CPI errors
 * **Off-chain:** UI shows settlement result
 
-**IX-13 · claim\_surplus**
+**IX-15 · claim\_surplus**
 
-* **ID and handler:** IX-13, claim\_surplus(). Arguments: none  
-* **Implements:** REQ-26  
+* **ID and handler:** IX-15, claim\_surplus(). Arguments: none  
+* **Implements:** REQ-26, REQ-29  
+* **Use cases:** UC-15
 * **Signer:** borrower  
 * **Accounts:** borrower, loan(mutable), usdc\_vault(mutable), borrower\_usdc\_ata(mutable)  
 * **CPIs:** transfer\_checked (collateral\_vault \-\> borrower, borrower \-\> usdc\_vault)  
-* **Errors:** LoanNotActive  
+* **Errors:** Unauthorized, InvalidState, NoSurplus, AlreadyClaimed, ClaimWindowExpired; token CPI errors
 * **Off-chain:** UI shows settlement result
 
 ### Accounts
 
-// Created by IX-01, changed by   
+// Created by IX-01; parameters updated by IX-02 and IX-03. Counters/oracle updates depend on the handlers below.
 pub struct Market {  
     pub admin: Pubkey,  
     pub usdc\_mint: Pubkey,  
