@@ -509,6 +509,27 @@ Receipt mint supply/burn state is not a claim or loan-closure condition. Receipt
 - Protocol-record/vault rent goes only to recorded payer. Loan cleanup cannot close recipient ATAs or reclaim their rent for a different payer.
 - Collateral extension/authority acceptance tests remain pending with V-13; no generic Token-2022 compatibility claim is implied.
 
+### Implementation and test traceability: lifecycle domain slice
+
+The standalone [lifecycle module](../programs/collateralized-lending/src/lifecycle.rs) proposes transitions without mutating accounts or moving tokens. Its [requirement examples](../programs/collateralized-lending/tests/test_lifecycle.rs) and [sequence-fuzz tests](../programs/collateralized-lending/tests/test_lifecycle_fuzz.rs) cover the domain behavior below. This is partial requirement coverage, not completion of the corresponding on-chain instructions or financial guarantees. Request cancellation still requires the integrating handler to verify that an associated loan is unfunded; sale/claim completion flags must come from recorded entitlements, never caller assertions.
+
+| Requirement | Example/boundary tests | Sequence fuzz test |
+| :---- | :---- | :---- |
+| REQ-20 | `req_20_undrawn_and_repaid_loans_cannot_default` | Default eligibility is also checked after every generated action by the REQ-36/REQ-40 sequence suite. |
+| REQ-29 | `req_29_checked_timestamp_arithmetic_refuses_overflow_without_mutation` | `req_29_fuzz_failed_domain_actions_preserve_state` |
+| REQ-36 | `req_36_request_transitions_are_explicit_and_terminal`; `req_36_funding_expires_at_seven_days_and_cannot_repeat` | `req_36_fuzz_only_specified_transitions_succeed` |
+| REQ-37 | `req_37_only_drawdown_activates_and_sets_maturity_from_draw_time` | Activation is also checked by the REQ-36 sequence suite. |
+| REQ-38 | `req_38_drawdown_and_refund_have_disjoint_deadline_boundaries` | `req_38_fuzz_drawdown_and_refund_never_overlap` |
+| REQ-39 | `req_39_active_loan_cannot_return_to_origination_or_refund` | `req_39_fuzz_active_loans_never_return_to_origination` |
+| REQ-40 | `req_40_repayment_includes_maturity_and_excludes_default_window` | `req_40_fuzz_repayment_and_default_are_exclusive` |
+| REQ-41 | `req_41_terminal_states_do_not_reopen_and_pending_claims_can_resolve` | `req_41_fuzz_terminal_loans_never_reopen` |
+
+Each named sequence test runs 256 reproducible seeds of 256 attempted actions, checks every scoped Rule (REQ-29, REQ-36, REQ-38 through REQ-41) after each attempt, and asserts all nine loan states and all ten action variants were exercised. Cases include successful, rejected, repeated and out-of-order actions; test snapshots are built through valid transitions. Reproduce a failure with `LENDING_FUZZ_SEED=<reported seed> cargo test -p collateralized-lending --test test_lifecycle_fuzz`. Domain values contain no token balances; token conservation, account authorization, CPI failure rollback and on-chain Clock integration still require instruction-level tests.
+
+Test-first evidence for this slice: the requirement tests compiled against behavior-free interface scaffolding and all 15 failed because lifecycle behavior was absent; the implementation then made all 15 pass. The tests import the compiled crate and follow the reference project’s `tests/test_*.rs` plus shared `tests/common/` fixture structure. Run both targets with `cargo test -p collateralized-lending --test test_lifecycle --test test_lifecycle_fuzz`.
+
+All other requirements remain unverified by this slice. Their absent instruction-level tests are coverage gaps, not implicit passes. The unrelated counter-scaffold test has been retired; the counter code is not an implementation of lending market initialization. Requirement-named instruction tests remain necessary when the actual lending handlers are implemented.
+
 ### Red-team log
 
 | ID | AI flagged | Decision | Why |
