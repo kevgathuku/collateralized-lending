@@ -59,3 +59,9 @@ jobs:
       - name: Test
         # Includes requirement-named examples and deterministic sequence-fuzz suites.
         run: cargo test --workspace --locked
+
+      - name: Requirement traceability
+        # Enforces AGENTS.md: req_-named tests, valid requirement IDs,
+        # Rule requirements with examples also covered by named fuzz tests
+        # (or listed in scripts/traceability-baseline.json with justification).
+        run: python3 scripts/check-traceability.py

@@ -1,4 +1,10 @@
 //! Requirement-named sequence fuzzing for Market config and TestOracle rules.
+//! Per-step assertions cover unauthorized writes (REQ-23), bootstrap-once
+//! (REQ-22), state preservation (REQ-29), market/oracle links (REQ-44),
+//! treasury pinning (REQ-49), publisher-gated observations (REQ-53),
+//! request-seq stability (REQ-60) and mutable-field atomicity (REQ-61).
+//! Oracle-age staleness is example-tested; its sequence coverage arrives
+//! with loan-lifecycle fuzzing.
 mod common;
 
 use common::market::*;
@@ -13,7 +19,8 @@ fn next(seed: &mut u64) -> u64 {
 }
 
 #[test]
-fn req_29_market_sequence_preserves_state_on_rejection_and_checks_rules_each_step() {
+fn req_22_req_23_req_29_req_44_req_49_req_53_req_60_req_61_market_sequence_checks_rules_each_step()
+{
     let seeds: Vec<u64> = match std::env::var("LENDING_FUZZ_SEED") {
         Ok(seed) => vec![seed.parse().expect("LENDING_FUZZ_SEED must be a u64")],
         Err(_) => (1..=32).collect(),

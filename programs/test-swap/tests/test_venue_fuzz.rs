@@ -1,5 +1,7 @@
 //! Requirement-named sequence coverage for Rule requirements
-//! REQ-28/29/46/51: randomized instruction sequences over set_price and swap.
+//! REQ-28/29/51: randomized instruction sequences over set_price and swap.
+//! REQ-46 substitution cases live in example tests; the sequence pins
+//! the venue's canonical programs at boot and never swaps them.
 //! Every attempted instruction checks its invariant, including failures, and
 //! rejected instructions leave venue state and all token balances unchanged.
 //! Failing seeds reproduce via LENDING_FUZZ_SEED=<n>.
@@ -16,7 +18,7 @@ fn next_rng(seed: &mut u64) -> u64 {
 }
 
 #[test]
-fn req_29_venue_sequence_preserves_state_on_rejection() {
+fn req_28_req_29_req_51_venue_sequence_checks_rules_each_step() {
     let seeds: Vec<u64> = match std::env::var("LENDING_FUZZ_SEED") {
         Ok(s) => vec![s.parse().expect("LENDING_FUZZ_SEED must be a u64")],
         Err(_) => (1..=32).collect(),

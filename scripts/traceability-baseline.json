@@ -1,0 +1,5 @@
+{
+  "fuzz_exempt": [],
+  "note": "Requirements with example tests but knowingly no fuzz yet. Removing an entry requires adding the fuzz test first.",
+  "reasons": {}
+}

@@ -2,72 +2,45 @@
 
 This rule is mandatory for all code implementing requirements or instructions in
 `spec/Program_Specification.md`, including shared domain logic and helpers.
+Machine-checked parts run in CI via `scripts/check-traceability.py` (known gaps
+live in `scripts/traceability-baseline.json`, each with justification):
 
-1. Before writing an instruction or changing its implementation, identify every
-   requirement it implements and write the corresponding tests first. Name tests
-   after their requirement IDs and observable behavior, for example
-   `req_16_refuses_drawdown_without_secured_collateral`.
-2. Run those tests before writing the implementation and verify that they fail
-   because the required behavior is absent or incorrect. A compilation error,
-   broken fixture, or environment failure does not establish this failing step.
-3. Implement the behavior, then run the requirement tests until they pass. Keep
-   the tests as regression coverage; do not weaken them to accommodate the code.
-4. Requirements classified as **Rule** must have requirement-named fuzz/property
-   tests that generate random sequences of instructions. Check every
-   rule after each attempted instruction, including rejected instructions; verify
-   that failures leave program state and token balances unchanged. Preserve failing
-   seeds or traces so failures can be reproduced.
-5. Maintain traceability in both directions: every test identifies the requirement
-   or requirements it verifies, and every implemented requirement has tests. A
-   test with no requirement, or a requirement with no test, is a specification
-   gap. Resolve the gap in the specification and tests before claiming the
-   affected requirement is implemented.
+1. Name tests `req_<NN>_<observable-behavior>` using valid spec IDs; every
+   `#[test]` in `tests/test_*.rs` follows this shape.
+2. Write the tests before the implementation. Run them and verify they fail
+   because the required behavior is absent — not from broken fixtures or
+   environment errors. Implement, then run them until they pass; never weaken
+   a test to accommodate the code.
+3. Requirements classified as **Rule** need requirement-named sequence-fuzz
+   tests that generate random instruction sequences. Check every scoped rule
+   after each attempted instruction, including rejected ones: failures must
+   leave program state and token balances unchanged. Preserve failing seeds
+   for replay (`LENDING_FUZZ_SEED=<n>`).
+4. Keep traceability both ways: every implemented requirement has tests.
+   Gaps land in the spec and tests first, never in a claim of completion.
 
-For each implementation handoff, report the requirement IDs, test names and
-commands, observed failures before implementation, passing results afterward,
-and the Rule fuzz coverage exercised. Passing example tests alone does not
+For each implementation handoff, run `scripts/handoff.py --ticket <id>` and
+fill in its red/green evidence fields. Passing example tests alone do not
 satisfy a Rule requirement's sequence-fuzzing obligation.
 
 <!-- graft:start -->
 ## Graft — repo context graph
 
-This repo is indexed in `graft/`: small linked markdown nodes that explain each
-system and carry exact file:line spans, kept in sync with the code through git.
+This repo is indexed in `graft/` (nodes carry exact file:line spans). For ANY
+task here, get context from the graph before grepping or opening source files;
+re-ask freely and reuse literal identifiers you already have.
 
-For ANY task here — understanding how something works, finding where code lives,
-or scoping a change — get context from the graph before grepping or opening
-source files. Re-ask freely (it's cheap) and reuse literal identifiers you
-already have (symbol, error string, file name) as the query. New to this repo?
-Run `graft map` first — a token-budgeted orientation (dir clusters, hubs,
-hotspots), no LLM, no key.
+- Understand or edit something → `graft ask "<task>" --source` (top node IS
+  the answer; cite its `covers:` spans). Add `--full` when the crux isn't enough.
+- Exhaustive ("every caller/occurrence") → `graft grep "<literal>"` (ranked
+  ask results are top-N, not complete); raw `grep -rn` only for unindexed files.
+- Skim an API surface → `graft skeleton <file>`.
+- Blast radius → `graft callers <sym>` (`--direction out`, `--depth N`).
+- Lost → `graft map`, then `graft/INDEX.md`.
 
-- Run `graft ask "<your question>" --source` → ranked nodes with the relevant
-  code spans inlined (each hit's ≤8-line crux by default; `--full` for whole
-  definitions when the crux isn't enough). Match the tool to the task shape:
-  for understanding or editing, the top node IS the answer — cite its
-  `covers:` file:line spans and edit straight from `--source`. For
-  exhaustive tasks ("every occurrence / every caller of this pattern"), ranked
-  results are top-N, not complete — run `graft grep "<literal>"` instead
-  (exhaustive over indexed files, grouped by enclosing symbol), falling back
-  to raw `grep -rn` only for unindexed files.
-- `graft skeleton <file>` → every definition's signature + span, ~10× cheaper
-  than reading the file; use it to skim an API surface.
-- `graft callers <symbol>` gives precomputed, exact edges — who calls this.
-  Add `--direction out` for what it calls, or `--depth N` to walk
-  transitively for the full blast radius. For structural questions, skip
-  ranking and use this directly.
-- Or browse: `graft/INDEX.md` lists every node; follow the links.
-- Monorepos and folders of multiple repos rank fairly across sub-projects —
-  hits carry `[scope/]` labels naming which one they're from. Narrow with
-  `graft ask "<task>" --in <scope>/` once you know where you're working.
-
-If a returned span is truncated ("+N more lines"), open the file at that exact
-range before finalizing. Only open source files when a node genuinely lacks a
-needed detail, and then at the exact file:line the node points to — never
-re-read whole files.
-
-After big code changes, refresh the graph with `graft build` (deterministic,
-no API key, $0).
+Open a truncated span at its exact range before finalizing; otherwise open
+source files only at the node's file:line — never re-read whole files.
+After big code changes, refresh with `graft build` (deterministic, $0).
 <!-- graft:end -->
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->

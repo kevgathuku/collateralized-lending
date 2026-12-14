@@ -165,6 +165,7 @@ anchor build --ignore-keys --arch v0 --program-name test_swap
 anchor build --ignore-keys --arch v0 --program-name collateralized_lending
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+python3 scripts/check-traceability.py
 ```
 
 Tests are requirement-named (`test_<domain>.rs`) plus seeded Rule
