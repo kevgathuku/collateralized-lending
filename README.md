@@ -1,29 +1,36 @@
 # Collateralized Lending (devnet test version)
 
+[![CI](https://github.com/kevgathuku/collateralized-lending/actions/workflows/ci.yml/badge.svg)](https://github.com/kevgathuku/collateralized-lending/actions/workflows/ci.yml)
+
 A fixed-term, individually funded collateralized lending protocol on Solana.
 Borrowers escrow mock SPCX collateral, individual lenders fund loans, and the
 borrower draws down, repays, or — on default — the lender liquidates through
 an executable deterministic test venue. There is no lending pool, no partial
 repayment, no pre-maturity liquidation, and no protocol absorption of losses.
 
+1. Bootstraps the market and oracle once, pinning identities, venue, and limits (`init_market`)
+2. Updates fee, LTV, buffer, and pause atomically, admin-only (`set_market_params`)
+3. Flips the pause flag, idempotent (`set_paused`)
+4. Opens an immutable loan request with the market counter's ID (`create_request`)
+5. Recomputes terms, escrows the exact collateral, records the loan (`accept_and_deposit`)
+6. Publishes a chain-timestamped price observation, publisher-only (`refresh_oracle`)
+7. Cancels a draft, or returns collateral and cancels an accepted loan (`close_request`)
+8. Rechecks LTV, moves lender principal into the vault, issues one receipt (`fund_loan`)
+9. Pays the exact principal to the borrower, stamps maturity, activates (`draw_down`)
+10. Initializes the mock venue with separate reserves and a price (`init_venue`)
+11. Updates the venue price, operator-only (`set_price`)
+12. Swaps exact collateral in for floor-priced USDC out via real token CPIs (`swap`)
+
+Each loan owns isolated vaults; there are no shared pools. The market owns its
+oracle; each request maps to exactly one loan. Mock SPCX (Token-2022) is
+collateral, mock USDC (classic SPL) is debt and settlement, and each funded
+loan gets one zero-decimal informational receipt mint with revoked authority.
+The venue holds its own separate reserves and never touches loan vaults except
+through the lending program's exact-quantity swap CPI at liquidation.
+
 Authoritative rules live in [`spec/Program_Specification.md`](spec/Program_Specification.md).
 Domain language lives in [`GLOSSARY.md`](GLOSSARY.md); trade-offs live in
 [`docs/adr/`](docs/adr/).
-
-## Programs
-
-| Program | Localnet ID | Role |
-| :---- | :---- | :--- |
-| `collateralized_lending` | `Dk4rqKtP5ArGcRGHziScEAnoxDwWxYmXMtjV4wusxDNT` | Markets, requests, loans, oracle, receipts |
-| `test_swap` | `94vFGPDXD3uMvwjpgobtqUXGU3gVYVuTxEGnVdGPbhh5` | Executable mock venue with real token CPIs |
-
-No devnet program IDs exist yet: `Anchor.toml` declares `[programs.localnet]`
-only. Concrete devnet key generation plus the deployment manifest is tracked
-work (see [Bootstrap](#bootstrap--deployment-identities) and bead `zpe`).
-
-Mock assets (devnet profile): six-decimal Mock SPCX under Token-2022 for
-collateral; six-decimal Mock USDC under classic SPL for debt and settlement;
-one zero-decimal informational receipt mint per funded loan.
 
 ## Architecture
 
@@ -59,9 +66,14 @@ one zero-decimal informational receipt mint per funded loan.
          Classic SPL: USDC, receipts           Classic SPL:  USDC side
 ```
 
-Each loan owns isolated vaults; there are no shared pools. The venue holds
-its own separate reserves and never touches loan vaults except through the
-lending program's exact-quantity swap CPI at liquidation.
+| Program | Localnet ID | Role |
+| :---- | :---- | :--- |
+| `collateralized_lending` | `Dk4rqKtP5ArGcRGHziScEAnoxDwWxYmXMtjV4wusxDNT` | Markets, requests, loans, oracle, receipts |
+| `test_swap` | `94vFGPDXD3uMvwjpgobtqUXGU3gVYVuTxEGnVdGPbhh5` | Executable mock venue with real token CPIs |
+
+No devnet program IDs exist yet: `Anchor.toml` declares `[programs.localnet]`
+only. Concrete devnet keys and the deployment manifest are tracked work (bead
+`zpe`).
 
 ### PDA map
 
@@ -113,64 +125,204 @@ Valuation floors every stage: `raw = floor(Q·X/1e6)`,
 `buffered = floor(raw·(10000−B)/10000)`,
 `ltv_limit = floor(buffered·L/10000)`, `eligible = min(ltv_limit, cap)`.
 
-## Instructions
+## Setup
 
-| ID | Handler | Signer | Effect |
-| :---- | :---- | :---- | :--- |
-| IX-01 | `init_market` | Deployment bootstrap | Market + TestOracle once; pins identities, venue, limits |
-| IX-02 | `set_market_params` | Admin | Fee/LTV/buffer/pause only; atomic |
-| IX-03 | `set_paused` | Admin | Pause flag only; idempotent |
-| IX-04 | `create_request` | Borrower | Open immutable request; counter +1 checked |
-| IX-05 | `accept_and_deposit` | Borrower | Recompute/compare TermsV1; escrow Q; Loan Accepted |
-| IX-06 | `refresh_oracle` | Publisher | Chain-timestamped observation; bad input keeps prior |
-| IX-07 | `close_request` | Borrower | Cancel draft, or return Q and cancel accepted loan |
-| IX-08 | `fund_loan` | Lender | Recheck LTV/profile; transfer P; receipt ×1, authority revoked; Funded |
-| IX-09 | `draw_down` | Borrower | Fresh oracle + custody, no LTV gate; transfer P; Active + maturity |
-| VX-01 | `init_venue` | Operator | Venue, authority, both reserve PDAs; pinned mock profile |
-| VX-02 | `set_price` | Operator | Price only; `0..=1e12` |
-| VX-03 | `swap` | Source authority | Exact collateral in, floor-priced USDC out; atomic |
+Requirements: Rust 1.98.1 (see `rust-toolchain.toml`), Solana CLI, Anchor CLI, direnv.
 
-Every financial instruction asserts exact debit/credit postconditions and
-leaves program state and token balances unchanged on rejection. Oracle health
-(age ≤ 300s, 1 ≤ price ≤ max, confidence ≤ 100 bps) gates quotes, acceptance,
-funding, drawdown and sale — never repayment, claims, cleanup or default
-marking.
+The deployment-authorized bootstrap key is baked into the program at SBF build
+time from the `BOOTSTRAP_AUTHORITY` environment variable (see
+`programs/collateralized-lending/build.rs`). Local builds and tests use an
+ephemeral keypair in the gitignored repo-local `tmp/` dir, wired through the
+local (gitignored) `.envrc` (`BOOTSTRAP_KEYPAIR_PATH` + `BOOTSTRAP_AUTHORITY`).
+Tests assert the keypair matches the baked-in value and fail loudly otherwise;
+CI generates its own ephemeral identity per run.
 
-## Bootstrap & deployment identities
+Wallet for the provider (see `Anchor.toml`):
 
-**Resolved:** no deployment identity is hardcoded or auto-generated.
+```txt
+~/.config/solana/id.json
+```
 
-- The deployment-authorized bootstrap key is baked into the program at SBF
-  build time from the `BOOTSTRAP_AUTHORITY` environment variable (see
-  `programs/collateralized-lending/build.rs`). It is never passed as an
-  instruction argument, and the initial admin/publisher/issuer/operator/
-  treasury roles all start as that signer (single-operator test profile).
-- Local builds/tests use an ephemeral keypair in the gitignored repo-local
-  `tmp/` dir, wired through the local (gitignored) `.envrc`:
-  `BOOTSTRAP_KEYPAIR_PATH` + `BOOTSTRAP_AUTHORITY`. Tests assert the keypair
-  matches the baked-in value and fail loudly otherwise. CI generates its own
-  ephemeral identity per run.
-- Concrete devnet keypairs, `[programs.devnet]`, and the deployment manifest
-  (cluster identity, program IDs, role keys, mock mints, market addresses)
-  are still to be created at deployment time — tracked, not forgotten.
+## Commands
 
-## Development
-
-```sh
-# one-time: allow direnv to load .envrc (sets BOOTSTRAP_* from tmp/)
-direnv allow
-# every gate, in order (mirrors CI):
-cargo fmt --all -- --check
+```bash
+# build both programs (lending tests embed test_swap.so)
 anchor build --ignore-keys --arch v0 --program-name test_swap
 anchor build --ignore-keys --arch v0 --program-name collateralized_lending
+# lint, test, and the requirement-traceability gate (mirrors CI)
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 python3 scripts/check-traceability.py
 ```
 
-Tests are requirement-named (`test_<domain>.rs`) plus seeded Rule
-sequence-fuzz suites (`*_fuzz.rs`); replay a failing seed with
-`LENDING_FUZZ_SEED=<seed>`. Build the test swap first because lending's tests
-embed `test_swap.so` at compile time, including during Anchor's lending IDL
-build. Use SBF v0 for the LiteSVM fixtures. Current stack: Anchor 1.2.2,
-LiteSVM 0.16, Rust 1.98.1.
+## Tests
+
+### init_market
+
+Bootstraps the market and its oracle once: pins admin, issuer, publisher,
+treasury, venue, and limits.
+
+Verifies:
+
+- market and oracle initialize with the pinned identities and limits, exactly once.
+- Rejects a second bootstrap (`MarketAlreadyInitialized`).
+- Rejects a non-bootstrap signer (`Unauthorized`).
+- Rejects out-of-profile limits and substituted accounts or profiles atomically, with no state written.
+
+### set_market_params
+
+Admin-only update of fee, LTV, buffer, and pause — all-or-nothing.
+
+Verifies:
+
+- the admin can change only fee, LTV, buffer, and pause; every other field stays pinned.
+- Rejects non-admin writes (`Unauthorized`).
+
+### set_paused
+
+Idempotent pause-flag flip, admin-only.
+
+Verifies:
+
+- a paused market rejects new requests (`MarketPaused`).
+
+### create_request
+
+Opens an immutable request with the market counter's ID, then bumps the counter.
+
+Verifies:
+
+- allocates the expected ID and increments the counter.
+- Rejects over-cap and out-of-bounds inputs.
+- Needs an unpaused market and a fresh oracle feed (`MarketPaused`, `OracleStale`).
+- Rejects unpinned or unknown-version oracles.
+
+### accept_and_deposit
+
+Recomputes terms, escrows the exact collateral, and records the loan as Accepted.
+
+Verifies:
+
+- escrows exactly Q and records the recomputed TermsV1.
+- Rejects tampered or stale expected-terms atomically, vaults untouched (`TermsMismatch`).
+- Rejects wrong-borrower accepts and accepts on non-Open requests.
+- Rejects changed mint profiles and unsupported account extensions (`InvalidCollateralProfile`).
+
+### refresh_oracle
+
+Publisher posts a chain-timestamped observation; bad input keeps the prior one.
+
+Verifies:
+
+- publisher-only update stamped with chain time.
+- Rejects substituted market or oracle accounts.
+- Rejects zero, over-max, and over-1%-confidence observations atomically, keeping the prior observation.
+
+### close_request
+
+Cancels a draft, or returns escrowed collateral and cancels an accepted-but-unfunded loan.
+
+Verifies:
+
+- draft closes with nothing moved; accepted close returns exactly Q.
+- Rejects wrong-borrower closes and closes on funded loans (`InvalidState`).
+
+### fund_loan
+
+Rechecks LTV against the live market, moves principal into the vault, issues one receipt, revokes the mint.
+
+Verifies:
+
+- moves exactly P, mints exactly one receipt to the lender, revokes mint authority.
+- rechecks current LTV without repricing the loan (`LtvExceeded`).
+- Rejects expired, replayed, or mismatched-terms funding (`RequestExpired`, `TermsMismatch`).
+
+### draw_down
+
+Pays the exact principal to the borrower, stamps maturity from draw time, activates the loan.
+
+Verifies:
+
+- pays exactly P and sets maturity from the draw timestamp.
+- Rejects wrong-state, wrong-terms, and past-deadline drawdowns (`DrawdownExpired`, `InvalidState`).
+- Skips the LTV gate but still requires a fresh oracle and secured custody (`OracleStale`, `CollateralNotSecured`).
+
+### init_venue
+
+Initializes the venue with separate collateral/USDC reserves and an initial price.
+
+Verifies:
+
+- venue starts with separate reserve PDAs and the requested price.
+- Rejects invalid profiles and out-of-bounds prices atomically, with no state written.
+
+### set_price
+
+Operator-only price update within `0..=1_000_000_000_000`.
+
+Verifies:
+
+- only the operator moves the price.
+- Rejects out-of-range prices, keeping the prior price.
+
+### swap
+
+Moves exact collateral in and pays floor-priced USDC out through real Token/Token-2022 CPIs.
+
+Verifies:
+
+- output equals `floor(units·price/1e6)` exactly; debits and credits balance.
+- Rejects below-minimum output and empty reserves (`OutputBelowMinimum`, `InsufficientReserves`).
+- Failed swaps leave every token balance and the price untouched.
+
+### lifecycle
+
+Pure state-machine rules (`LoanLifecycle::resume`), example-tested plus a randomized sequence fuzz.
+
+Verifies:
+
+- request transitions are explicit and terminal; active loans never return to origination or refund.
+- funding expires at seven days and cannot repeat; only drawdown activates, with maturity from draw time.
+- drawdown and refund deadlines never overlap.
+- undrawn and repaid loans cannot default; repayment and default are mutually exclusive.
+- terminal loans never reopen; pending claims can still resolve.
+- timestamp arithmetic refuses overflow without mutation.
+- the sequence fuzz replays random action orders and checks the rules after every step.
+
+### financial
+
+Staged integer valuation math with flooring at every stage, example-tested plus generated-bounds fuzz.
+
+Verifies:
+
+- values record collateral with flooring at each stage (raw → buffered → LTV limit → capped).
+- rejects principal above current LTV or market cap without resizing.
+- computes whole-term interest, fee, and repayment with flooring; rejects math overflow.
+- enforces amount, duration, and rate bounds at the edges; configured bounds bind tighter markets; init limits may only tighten within profile.
+- compares every expected TermsV1 field on accept, fund, and draw.
+
+### recovery
+
+Settlement paths for loans originated on-chain through IX-04/05/08/09 on LiteSVM: repayment, lender claims, liquidation, and refund.
+
+Verifies:
+
+- repays exactly, then the original lender claims without the receipt.
+- claims liquidation proceeds in either order, without expiry.
+- failed collateral CPIs roll back without partial effects.
+- refunds at the deadline to fixed recipient ATAs, callable by either party.
+- the recovery sequence fuzz checks the rules after every step.
+
+### sequence fuzz
+
+Randomized instruction sequences over market config, origination, recovery, and venue swaps check every scoped rule after each attempted step — including rejections, which must leave program state and token balances unchanged. Replay a failing seed with `LENDING_FUZZ_SEED=<seed>`.
+
+## Notes
+
+- Tests run against the freshly built `.so` — rebuild after any `src/` change
+- Lending tests embed `test_swap.so` at compile time, including during Anchor's lending IDL build; use SBF v0 for the LiteSVM fixtures
+- Tests build instructions through shared helpers in `programs/*/tests/common/`
+- Token setup (mints, ATAs, funding) goes through real Token/ATA program transactions via builders; vaults use 170-byte immutable-owner accounts
+- State-changing test setup goes through real instructions, not direct account writes
+- Tests are requirement-named (`test_<domain>.rs`); the traceability gate enforces the naming and Rule fuzz coverage
+- Current stack: Anchor 1.2.2, LiteSVM 0.16, Rust 1.98.1
