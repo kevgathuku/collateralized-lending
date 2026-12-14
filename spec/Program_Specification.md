@@ -664,6 +664,18 @@ All other requirements remain unverified by this slice. Their absent instruction
 
 
 
+### Implementation and test traceability: loan origination
+
+IX-04, IX-05 and IX-07 through IX-09 have LiteSVM instruction tests that load the built program and exercise the real token programs. Coverage in this table is scoped to these instructions.
+
+| Instructions | Coverage | Tests |
+| :---- | :---- | :---- |
+| IX-04 | Request counter allocation, input bounds, valuation cap, pause and oracle validation (REQ-13, REQ-14, REQ-22, REQ-27, REQ-28, REQ-44, REQ-50, REQ-51, REQ-60) | [Request tests](../programs/collateralized-lending/tests/test_requests.rs) |
+| IX-05, IX-07 | Exact terms and collateral movements, borrower authorization, request state and token profile (REQ-15, REQ-29, REQ-36, REQ-39, REQ-44 through REQ-48, REQ-52, REQ-57, REQ-59) | [Request tests](../programs/collateralized-lending/tests/test_requests.rs) and origination sequence |
+| IX-08, IX-09 | Funding eligibility, receipt issuance and revocation, exact principal payout, terms preservation, state and deadline checks (REQ-14, REQ-16, REQ-17, REQ-24, REQ-27, REQ-29, REQ-36 through REQ-39, REQ-45 through REQ-48, REQ-52, REQ-56, REQ-59) | [Funding and drawdown tests](../programs/collateralized-lending/tests/test_funding.rs) and origination sequence |
+
+The [origination sequence test](../programs/collateralized-lending/tests/test_origination_fuzz.rs) runs 24 seeds with 96 attempts each. It compares outcomes to a separate state model, checks account data and token balance rollback on rejection, and verifies that vault donations are excluded from the recorded terms and payouts. Replay with `LENDING_FUZZ_SEED=<seed> cargo test -p collateralized-lending --test test_origination_fuzz`. Each suite uses the bootstrap identity configured for its SBF build.
+
 ## Decisions and remaining work
 
 Policy and derivation/layout decisions for this devnet profile are resolved. Remaining work is implementation, requirement-named tests/fuzzing, deployment manifest/key/mint generation, deployment, reserve funding and end-to-end testing. Actual-SPCX/production-oracle/Jupiter compatibility remains outside this milestone.

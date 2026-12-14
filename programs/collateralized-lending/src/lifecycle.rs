@@ -85,6 +85,43 @@ impl RequestState {
 }
 
 impl LoanLifecycle {
+    /// Rebuild the domain value from recorded loan fields. Stored states
+    /// are always coherent because only handlers write them, but the
+    /// coherence check keeps a corrupted account from driving transitions.
+    pub fn resume(
+        state: LoanState,
+        duration_seconds: u64,
+        funding_deadline: i64,
+        draw_deadline: Option<i64>,
+        drawn_at: Option<i64>,
+        maturity: Option<i64>,
+    ) -> Result<Self, LifecycleError> {
+        let duration =
+            i64::try_from(duration_seconds).map_err(|_| LifecycleError::ArithmeticOverflow)?;
+        let coherent = match state {
+            LoanState::Accepted => {
+                draw_deadline.is_none() && drawn_at.is_none() && maturity.is_none()
+            }
+            LoanState::Funded => {
+                draw_deadline.is_some() && drawn_at.is_none() && maturity.is_none()
+            }
+            LoanState::Active => {
+                draw_deadline.is_some() && drawn_at.is_some() && maturity.is_some()
+            }
+            _ => true,
+        };
+        if duration == 0 || !coherent {
+            return Err(LifecycleError::InvalidState);
+        }
+        Ok(Self {
+            state,
+            duration,
+            funding_deadline,
+            draw_deadline,
+            drawn_at,
+            maturity,
+        })
+    }
     pub fn accepted(now: i64, duration_seconds: u64) -> Result<Self, LifecycleError> {
         if duration_seconds == 0 {
             return Err(LifecycleError::InvalidDuration);

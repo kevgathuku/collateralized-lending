@@ -21,12 +21,19 @@ custom-panic = []
 
 
 [dependencies]
-anchor-lang = "1.2.2"
+anchor-lang = { version = "1.2.2", features = ["allow-missing-optionals"] }
+# allow-missing-optionals: IX-07's draft branch omits trailing loan/token
+# accounts; they deserialize as None. Accepted-branch handlers still
+# require them explicitly via `ok_or(InvalidAccount)`.
 anchor-spl = "1.2.2"
 test-swap = { path = "../test-swap", features = ["cpi", "no-entrypoint"] }
 
 [dev-dependencies]
+borsh = "1"
 litesvm = "0.16.0"
+litesvm-token = "0.16.0"
+solana-system-interface = "3"
+spl-token-2022-interface = "3.1"
 solana-instruction = "3.0"
 solana-message = "4"
 solana-transaction = "4"

@@ -60,4 +60,46 @@ pub mod collateralized_lending {
     ) -> Result<()> {
         crate::instructions::market::handle_refresh_oracle(ctx, price_units, confidence_units)
     }
+
+    /// IX-04: open an immutable borrow request against the current feed.
+    pub fn create_request(
+        ctx: Context<CreateRequest>,
+        expected_request_id: u64,
+        collateral_amount: u64,
+        principal: u64,
+        term_rate_bps: u16,
+        duration_seconds: u64,
+    ) -> Result<()> {
+        crate::instructions::loans::handle_create_request(
+            ctx,
+            expected_request_id,
+            collateral_amount,
+            principal,
+            term_rate_bps,
+            duration_seconds,
+        )
+    }
+
+    /// IX-05: borrower confirms exact TermsV1 and escrows collateral.
+    pub fn accept_and_deposit(
+        ctx: Context<AcceptAndDeposit>,
+        expected_terms: TermsV1,
+    ) -> Result<()> {
+        crate::instructions::loans::handle_accept_and_deposit(ctx, expected_terms)
+    }
+
+    /// IX-07: cancel an Open draft or an Accepted unfunded loan.
+    pub fn close_request(ctx: Context<CloseRequest>) -> Result<()> {
+        crate::instructions::loans::handle_close_request(ctx)
+    }
+
+    /// IX-08: lender funds an Accepted loan and receives the receipt.
+    pub fn fund_loan(ctx: Context<FundLoan>, expected_terms: TermsV1) -> Result<()> {
+        crate::instructions::loans::handle_fund_loan(ctx, expected_terms)
+    }
+
+    /// IX-09: recorded borrower draws the funded principal.
+    pub fn draw_down(ctx: Context<DrawDown>, expected_terms: TermsV1) -> Result<()> {
+        crate::instructions::loans::handle_draw_down(ctx, expected_terms)
+    }
 }

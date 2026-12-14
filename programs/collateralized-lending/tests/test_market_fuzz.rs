@@ -174,6 +174,18 @@ fn req_29_market_sequence_preserves_state_on_rejection_and_checks_rules_each_ste
                     after_oracle.market, before_oracle.market,
                     "oracle market link changed: {trace}"
                 );
+                assert_eq!(
+                    after_oracle.publisher, before_oracle.publisher,
+                    "oracle publisher changed: {trace}"
+                );
+                assert_eq!(
+                    after_oracle.rent_payer, before_oracle.rent_payer,
+                    "oracle rent payer changed: {trace}"
+                );
+                assert!(
+                    after_oracle.has_observation,
+                    "oracle lost its observation: {trace}"
+                );
                 assert!(
                     after_oracle.price_units > 0 && after_oracle.price_units <= MAX_PRICE,
                     "bad price {trace}"
@@ -193,13 +205,40 @@ fn req_29_market_sequence_preserves_state_on_rejection_and_checks_rules_each_ste
             assert_eq!(after_market.schema_version, 1, "{trace}");
             assert_eq!(after_market.market_id, MARKET_ID, "{trace}");
             assert_eq!(after_market.request_seq, 0, "{trace}");
-            assert_eq!(after_market.bootstrap_admin, admin.pubkey(), "{trace}");
             assert_eq!(after_market.admin, admin.pubkey(), "{trace}");
-            assert_eq!(after_market.publisher, admin.pubkey(), "{trace}");
+            assert_eq!(after_market.oracle_publisher, admin.pubkey(), "{trace}");
             assert_eq!(after_market.mock_issuer, admin.pubkey(), "{trace}");
-            assert_eq!(after_market.venue_operator, admin.pubkey(), "{trace}");
-            assert_eq!(after_market.treasury, admin.pubkey(), "{trace}");
-            assert!(after_market.fee_bps <= after_market.max_fee_bps, "{trace}");
+            assert_eq!(after_market.treasury_wallet, admin.pubkey(), "{trace}");
+            assert_eq!(after_market.oracle, ids.oracle, "{trace}");
+            assert_eq!(after_market.swap_program, test_swap::ID, "{trace}");
+            assert_eq!(after_market.venue, ids.venue, "{trace}");
+            assert_eq!(after_market.collateral_decimals, DECIMALS, "{trace}");
+            assert_eq!(after_market.usdc_decimals, DECIMALS, "{trace}");
+            assert_eq!(
+                after_market.oracle_max_age_seconds, MAX_ORACLE_AGE,
+                "{trace}"
+            );
+            assert_eq!(
+                after_market.max_confidence_bps, MAX_CONFIDENCE_BPS,
+                "{trace}"
+            );
+            assert_eq!(after_market.max_price_units, MAX_PRICE_UNITS, "{trace}");
+            assert_eq!(
+                after_market.min_proceeds_bps, LIQUIDATION_RATIO_BPS,
+                "{trace}"
+            );
+            assert_eq!(
+                after_market.funding_window_seconds, FUNDING_WINDOW,
+                "{trace}"
+            );
+            assert_eq!(
+                after_market.drawdown_window_seconds, DRAWDOWN_WINDOW,
+                "{trace}"
+            );
+            assert!(
+                after_market.fee_bps <= after_market.limits.max_fee_bps,
+                "{trace}"
+            );
             assert!(after_market.max_ltv_bps <= 10_000, "{trace}");
             assert!(after_market.volatility_buffer_bps <= 10_000, "{trace}");
             assert_eq!(

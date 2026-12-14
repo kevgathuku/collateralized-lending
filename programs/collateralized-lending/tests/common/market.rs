@@ -31,12 +31,23 @@ pub const MAX_COLLATERAL: u64 = 1_000_000_000_000;
 pub const MAX_TERM_RATE_BPS: u16 = 10_000;
 pub const MAX_FEE_BPS: u16 = 1_000;
 pub const MAX_PRICE: u64 = 1_000_000_000_000;
+pub const MAX_PRICE_UNITS: u64 = MAX_PRICE;
+pub const MAX_ORACLE_AGE: u64 = 300;
+pub const MAX_CONFIDENCE_BPS: u16 = 100;
+pub const LIQUIDATION_RATIO_BPS: u16 = 9_500;
+pub const FUNDING_WINDOW: u64 = 604_800;
+pub const DRAWDOWN_WINDOW: u64 = 86_400;
+pub const DECIMALS: u8 = 6;
+/// Spec allocation summary: 8-byte discriminator + 491 Borsh bytes.
+pub const MARKET_ACCOUNT_BYTES: usize = 499;
+/// Spec allocation summary: 8-byte discriminator + 123 Borsh bytes.
+pub const ORACLE_ACCOUNT_BYTES: usize = 131;
 pub const INITIAL_PRICE: u64 = 125_000_000;
 pub const INITIAL_FEE_BPS: u16 = 50;
 pub const INITIAL_LTV_BPS: u16 = 5_000;
 pub const INITIAL_BUFFER_BPS: u16 = 1_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(AnchorDeserialize, AnchorSerialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InitLimits {
     pub min_duration_seconds: u64,
     pub max_duration_seconds: u64,
@@ -65,50 +76,45 @@ impl Default for InitLimits {
 pub struct MarketBytes {
     pub schema_version: u8,
     pub market_id: u64,
-    pub bootstrap_admin: Pubkey,
     pub admin: Pubkey,
-    pub publisher: Pubkey,
     pub mock_issuer: Pubkey,
-    pub venue_operator: Pubkey,
-    pub treasury: Pubkey,
+    pub oracle_publisher: Pubkey,
+    pub treasury_wallet: Pubkey,
     pub collateral_mint: Pubkey,
     pub usdc_mint: Pubkey,
     pub collateral_token_program: Pubkey,
     pub usdc_token_program: Pubkey,
-    pub test_swap_program: Pubkey,
-    pub test_venue: Pubkey,
-    pub test_venue_authority: Pubkey,
-    pub collateral_reserve: Pubkey,
-    pub usdc_reserve: Pubkey,
+    pub oracle: Pubkey,
+    pub swap_program: Pubkey,
+    pub venue: Pubkey,
+    pub rent_payer: Pubkey,
+    pub collateral_decimals: u8,
+    pub usdc_decimals: u8,
+    pub limits: InitLimits,
     pub request_seq: u64,
-    pub min_duration_seconds: u64,
-    pub max_duration_seconds: u64,
-    pub min_principal: u64,
-    pub max_principal: u64,
-    pub max_collateral: u64,
-    pub max_term_rate_bps: u16,
-    pub max_fee_bps: u16,
-    pub fee_bps: u16,
     pub max_ltv_bps: u16,
     pub volatility_buffer_bps: u16,
+    pub fee_bps: u16,
     pub paused: bool,
-    pub funding_window_seconds: u64,
-    pub drawdown_window_seconds: u64,
-    pub max_oracle_age_seconds: u64,
+    pub oracle_max_age_seconds: u64,
     pub max_confidence_bps: u16,
     pub max_price_units: u64,
-    pub liquidation_ratio_bps: u16,
+    pub min_proceeds_bps: u16,
+    pub funding_window_seconds: u64,
+    pub drawdown_window_seconds: u64,
     pub bump: u8,
-    pub rent_payer: Pubkey,
 }
 
 #[derive(AnchorDeserialize, AnchorSerialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OracleBytes {
     pub schema_version: u8,
     pub market: Pubkey,
+    pub publisher: Pubkey,
+    pub rent_payer: Pubkey,
     pub price_units: u64,
     pub confidence_units: u64,
     pub published_at: i64,
+    pub has_observation: bool,
     pub bump: u8,
 }
 
@@ -313,6 +319,9 @@ pub fn init_market_ix(ids: Ids, bootstrap: Pubkey, limits: InitLimits) -> Instru
             AccountMeta::new_readonly(ids.usdc_mint, false),
             AccountMeta::new_readonly(TOKEN_2022_PROGRAM, false),
             AccountMeta::new_readonly(CLASSIC_TOKEN_PROGRAM, false),
+            AccountMeta::new_readonly(bootstrap, false),
+            AccountMeta::new_readonly(bootstrap, false),
+            AccountMeta::new_readonly(bootstrap, false),
             AccountMeta::new_readonly(test_swap::ID, false),
             AccountMeta::new_readonly(ids.venue, false),
             AccountMeta::new_readonly(ids.venue_authority, false),

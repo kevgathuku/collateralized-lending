@@ -50,6 +50,21 @@ pub fn handle_init_market(
         ctx.accounts.test_swap_program.executable,
         ErrorCode::InvalidVenue
     );
+    require_keys_eq!(
+        ctx.accounts.issuer.key(),
+        ctx.accounts.bootstrap.key(),
+        ErrorCode::Unauthorized
+    );
+    require_keys_eq!(
+        ctx.accounts.oracle_publisher.key(),
+        ctx.accounts.bootstrap.key(),
+        ErrorCode::Unauthorized
+    );
+    require_keys_eq!(
+        ctx.accounts.treasury.key(),
+        ctx.accounts.bootstrap.key(),
+        ErrorCode::Unauthorized
+    );
     let venue = &ctx.accounts.test_venue;
     require_keys_eq!(
         venue.operator,
@@ -95,48 +110,43 @@ pub fn handle_init_market(
     let market = &mut ctx.accounts.market;
     market.schema_version = MARKET_SCHEMA_VERSION;
     market.market_id = market_id;
-    market.bootstrap_admin = ctx.accounts.bootstrap.key();
     market.admin = ctx.accounts.bootstrap.key();
-    market.publisher = ctx.accounts.bootstrap.key();
-    market.mock_issuer = ctx.accounts.bootstrap.key();
-    market.venue_operator = ctx.accounts.bootstrap.key();
-    market.treasury = ctx.accounts.bootstrap.key();
+    market.mock_issuer = ctx.accounts.issuer.key();
+    market.oracle_publisher = ctx.accounts.oracle_publisher.key();
+    market.treasury_wallet = ctx.accounts.treasury.key();
     market.collateral_mint = ctx.accounts.collateral_mint.key();
     market.usdc_mint = ctx.accounts.usdc_mint.key();
     market.collateral_token_program = TOKEN_2022_PROGRAM;
     market.usdc_token_program = CLASSIC_TOKEN_PROGRAM;
-    market.test_swap_program = test_swap::ID;
-    market.test_venue = venue.key();
-    market.test_venue_authority = venue.authority;
-    market.collateral_reserve = venue.collateral_reserve;
-    market.usdc_reserve = venue.usdc_reserve;
+    market.oracle = ctx.accounts.oracle.key();
+    market.swap_program = test_swap::ID;
+    market.venue = venue.key();
+    market.rent_payer = ctx.accounts.bootstrap.key();
+    market.collateral_decimals = MINT_DECIMALS;
+    market.usdc_decimals = MINT_DECIMALS;
+    market.limits = limits;
     market.request_seq = 0;
-    market.min_duration_seconds = limits.min_duration_seconds;
-    market.max_duration_seconds = limits.max_duration_seconds;
-    market.min_principal = limits.min_principal;
-    market.max_principal = limits.max_principal;
-    market.max_collateral = limits.max_collateral;
-    market.max_term_rate_bps = limits.max_term_rate_bps;
-    market.max_fee_bps = limits.max_fee_bps;
     market.fee_bps = INITIAL_FEE_BPS;
     market.max_ltv_bps = INITIAL_MAX_LTV_BPS;
     market.volatility_buffer_bps = INITIAL_VOLATILITY_BUFFER_BPS;
     market.paused = false;
     market.funding_window_seconds = FUNDING_WINDOW_SECONDS;
     market.drawdown_window_seconds = DRAWDOWN_WINDOW_SECONDS;
-    market.max_oracle_age_seconds = MAX_ORACLE_AGE_SECONDS;
+    market.oracle_max_age_seconds = MAX_ORACLE_AGE_SECONDS;
     market.max_confidence_bps = MAX_CONFIDENCE_BPS;
     market.max_price_units = MAX_PRICE_UNITS;
-    market.liquidation_ratio_bps = LIQUIDATION_RATIO_BPS;
+    market.min_proceeds_bps = LIQUIDATION_RATIO_BPS;
     market.bump = ctx.bumps.market;
-    market.rent_payer = ctx.accounts.bootstrap.key();
 
     let oracle = &mut ctx.accounts.oracle;
     oracle.schema_version = ORACLE_SCHEMA_VERSION;
     oracle.market = market.key();
+    oracle.publisher = ctx.accounts.oracle_publisher.key();
+    oracle.rent_payer = ctx.accounts.bootstrap.key();
     oracle.price_units = INITIAL_PRICE_UNITS;
     oracle.confidence_units = 0;
     oracle.published_at = Clock::get()?.unix_timestamp;
+    oracle.has_observation = true;
     oracle.bump = ctx.bumps.oracle;
     Ok(())
 }
@@ -151,7 +161,7 @@ pub fn handle_set_market_params(
     paused: bool,
 ) -> Result<()> {
     require!(
-        fee_bps <= ctx.accounts.market.max_fee_bps,
+        fee_bps <= ctx.accounts.market.limits.max_fee_bps,
         ErrorCode::InvalidConfiguration
     );
     require!(max_ltv_bps <= 10_000, ErrorCode::InvalidConfiguration);
@@ -181,8 +191,8 @@ pub fn handle_refresh_oracle(
     confidence_units: u64,
 ) -> Result<()> {
     require_keys_eq!(
-        ctx.accounts.publisher.key(),
-        ctx.accounts.market.publisher,
+        ctx.accounts.oracle_publisher.key(),
+        ctx.accounts.market.oracle_publisher,
         ErrorCode::Unauthorized
     );
     require!(
@@ -236,6 +246,15 @@ pub struct InitMarket<'info> {
     pub collateral_token_program: UncheckedAccount<'info>,
     /// CHECK: compared against the canonical classic SPL program ID.
     pub usdc_token_program: UncheckedAccount<'info>,
+    /// CHECK: single-operator deployment profile; must equal the bootstrap
+    /// signer. Stored as the expected mock-mint authority.
+    pub issuer: UncheckedAccount<'info>,
+    /// CHECK: single-operator deployment profile; must equal the bootstrap
+    /// signer. Stored as the pinned oracle publisher.
+    pub oracle_publisher: UncheckedAccount<'info>,
+    /// CHECK: single-operator deployment profile; must equal the bootstrap
+    /// signer. Stored as the pinned fee-destination wallet.
+    pub treasury: UncheckedAccount<'info>,
     /// CHECK: compared against the pinned test-swap program ID and must be
     /// executable; the venue account below is owner-checked by Anchor.
     pub test_swap_program: UncheckedAccount<'info>,
@@ -263,11 +282,11 @@ pub struct SetMarketParams<'info> {
 
 #[derive(Accounts)]
 pub struct RefreshOracle<'info> {
-    pub publisher: Signer<'info>,
+    pub oracle_publisher: Signer<'info>,
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
         bump = market.bump,
-        has_one = publisher @ ErrorCode::Unauthorized
+        has_one = oracle_publisher @ ErrorCode::Unauthorized
     )]
     pub market: Account<'info, Market>,
     #[account(

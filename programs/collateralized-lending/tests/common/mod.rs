@@ -1,3 +1,4 @@
 pub mod financial;
 pub mod lifecycle;
+pub mod loans;
 pub mod market;

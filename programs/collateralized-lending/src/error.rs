@@ -33,4 +33,28 @@ pub enum ErrorCode {
     InvalidAccount,
     #[msg("Invalid oracle observation")]
     OracleInvalid,
+    #[msg("Invalid request or loan state for this action")]
+    InvalidState,
+    #[msg("Expected request ID does not match the market counter")]
+    RequestIdMismatch,
+    #[msg("Market is paused for this action")]
+    MarketPaused,
+    #[msg("Collateral mint or account profile is not permitted")]
+    InvalidCollateralProfile,
+    #[msg("Recorded collateral is not secured in the vault")]
+    CollateralNotSecured,
+    #[msg("Funding window has expired")]
+    RequestExpired,
+    #[msg("Drawdown window has expired")]
+    DrawdownExpired,
+    #[msg("Drawdown window is still open")]
+    DrawdownWindowOpen,
+    #[msg("Repayment window has expired")]
+    RepaymentExpired,
+    #[msg("Loan has not matured")]
+    LoanNotMatured,
+    #[msg("No usable oracle observation for this market")]
+    OracleUnavailable,
+    #[msg("Oracle observation is older than the maximum age")]
+    OracleStale,
 }

@@ -30,7 +30,7 @@ pub const MAX_BPS: u16 = 10_000;
 
 /// Canonical ordered TermsV1 value: the exact comparison contract for
 /// acceptance and funding. Field order is part of the contract.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace)]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq, InitSpace)]
 pub struct TermsV1 {
     pub version: u8,
     pub collateral_amount: u64,

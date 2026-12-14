@@ -82,46 +82,63 @@ fn req_22_bootstrap_initializes_market_and_oracle_once() {
     let profile = bootstrap.pubkey();
     assert_eq!(market.schema_version, 1);
     assert_eq!(market.market_id, MARKET_ID);
-    assert_eq!(market.bootstrap_admin, profile);
     assert_eq!(market.admin, profile);
-    assert_eq!(market.publisher, profile);
+    assert_eq!(market.oracle_publisher, profile);
     assert_eq!(market.mock_issuer, profile);
-    assert_eq!(market.venue_operator, profile);
-    assert_eq!(market.treasury, profile);
+    assert_eq!(market.treasury_wallet, profile);
     assert_eq!(market.collateral_mint, fx.collateral_mint);
     assert_eq!(market.usdc_mint, fx.usdc_mint);
     assert_eq!(market.collateral_token_program, TOKEN_2022_PROGRAM);
     assert_eq!(market.usdc_token_program, CLASSIC_TOKEN_PROGRAM);
-    assert_eq!(market.test_swap_program, test_swap::ID);
-    assert_eq!(market.test_venue, fx.venue);
-    assert_eq!(market.test_venue_authority, fx.venue_authority);
-    assert_eq!(market.collateral_reserve, fx.collateral_reserve);
-    assert_eq!(market.usdc_reserve, fx.usdc_reserve);
+    assert_eq!(market.oracle, fx.oracle);
+    assert_eq!(market.swap_program, test_swap::ID);
+    assert_eq!(market.venue, fx.venue);
+    assert_eq!(market.rent_payer, profile);
+    assert_eq!(market.collateral_decimals, DECIMALS);
+    assert_eq!(market.usdc_decimals, DECIMALS);
     assert_eq!(market.request_seq, 0);
-    assert_eq!(market.min_duration_seconds, MIN_DURATION);
-    assert_eq!(market.max_duration_seconds, MAX_DURATION);
-    assert_eq!(market.min_principal, MIN_PRINCIPAL);
-    assert_eq!(market.max_principal, MAX_PRINCIPAL);
-    assert_eq!(market.max_collateral, MAX_COLLATERAL);
-    assert_eq!(market.max_term_rate_bps, MAX_TERM_RATE_BPS);
-    assert_eq!(market.max_fee_bps, MAX_FEE_BPS);
+    assert_eq!(market.limits.min_duration_seconds, MIN_DURATION);
+    assert_eq!(market.limits.max_duration_seconds, MAX_DURATION);
+    assert_eq!(market.limits.min_principal, MIN_PRINCIPAL);
+    assert_eq!(market.limits.max_principal, MAX_PRINCIPAL);
+    assert_eq!(market.limits.max_collateral, MAX_COLLATERAL);
+    assert_eq!(market.limits.max_term_rate_bps, MAX_TERM_RATE_BPS);
+    assert_eq!(market.limits.max_fee_bps, MAX_FEE_BPS);
     assert_eq!(market.fee_bps, INITIAL_FEE_BPS);
     assert_eq!(market.max_ltv_bps, INITIAL_LTV_BPS);
     assert_eq!(market.volatility_buffer_bps, INITIAL_BUFFER_BPS);
     assert!(!market.paused);
+    assert_eq!(market.oracle_max_age_seconds, MAX_ORACLE_AGE);
+    assert_eq!(market.max_confidence_bps, MAX_CONFIDENCE_BPS);
+    assert_eq!(market.max_price_units, MAX_PRICE_UNITS);
+    assert_eq!(market.min_proceeds_bps, LIQUIDATION_RATIO_BPS);
+    assert_eq!(market.funding_window_seconds, FUNDING_WINDOW);
+    assert_eq!(market.drawdown_window_seconds, DRAWDOWN_WINDOW);
     assert_eq!(market.bump, market_bump);
-    assert_eq!(market.rent_payer, profile);
     let market_account = fx.svm.get_account(&fx.market).expect("Market account");
+    assert_eq!(
+        market_account.data.len(),
+        MARKET_ACCOUNT_BYTES,
+        "spec allocation summary: Market is 499 bytes"
+    );
     assert_account_size_matches_schema(&market_account.data, &market);
 
     let clock = read_clock(&fx.svm);
     assert_eq!(oracle.schema_version, 1);
     assert_eq!(oracle.market, fx.market);
+    assert_eq!(oracle.publisher, profile);
+    assert_eq!(oracle.rent_payer, profile);
     assert_eq!(oracle.price_units, INITIAL_PRICE);
     assert_eq!(oracle.confidence_units, 0);
     assert_eq!(oracle.published_at, clock.unix_timestamp);
+    assert!(oracle.has_observation);
     assert_eq!(oracle.bump, oracle_bump);
     let oracle_account = fx.svm.get_account(&fx.oracle).expect("oracle account");
+    assert_eq!(
+        oracle_account.data.len(),
+        ORACLE_ACCOUNT_BYTES,
+        "spec allocation summary: TestOracle is 131 bytes"
+    );
     assert_account_size_matches_schema(&oracle_account.data, &oracle);
 
     let market_before = account_data(&fx.svm, fx.market);
@@ -164,11 +181,12 @@ fn req_28_market_initialization_rejects_out_of_profile_limits_atomically() {
 
 #[test]
 fn req_44_req_46_market_bootstrap_rejects_substituted_accounts_and_profiles() {
-    let cases: [(&str, usize); 4] = [
+    let cases: [(&str, usize); 5] = [
         ("market PDA", 1),
         ("oracle PDA", 2),
         ("token program", 5),
-        ("test-swap program", 7),
+        ("issuer identity", 7),
+        ("test-swap program", 10),
     ];
     for (label, account_index) in cases {
         let mut fx = boot();
@@ -224,7 +242,7 @@ fn req_23_req_49_req_61_admin_can_change_only_fee_ltv_buffer_and_pause() {
         "only the four mutable configuration fields change"
     );
     assert_eq!(
-        after.treasury,
+        after.treasury_wallet,
         admin.pubkey(),
         "treasury is pinned at bootstrap"
     );

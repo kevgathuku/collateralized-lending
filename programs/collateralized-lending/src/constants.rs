@@ -6,6 +6,33 @@ pub const MARKET_SEED: &[u8] = b"market";
 /// PDA seed for the market-owned price observation: `[b"oracle", market]`.
 #[constant]
 pub const ORACLE_SEED: &[u8] = b"oracle";
+/// PDA seed for the loan request record: `[b"request", market, request_id_le]`.
+#[constant]
+pub const REQUEST_SEED: &[u8] = b"request";
+/// PDA seed for the loan record: `[b"loan", request]`.
+#[constant]
+pub const LOAN_SEED: &[u8] = b"loan";
+/// PDA seed for the loan signing authority (address only, no account data).
+#[constant]
+pub const VAULT_AUTHORITY_SEED: &[u8] = b"vault_authority";
+/// PDA seed for the Token-2022 collateral vault.
+#[constant]
+pub const COLLATERAL_VAULT_SEED: &[u8] = b"collateral_vault";
+/// PDA seed for the classic SPL USDC vault.
+#[constant]
+pub const USDC_VAULT_SEED: &[u8] = b"usdc_vault";
+/// PDA seed for the zero-decimal receipt mint.
+#[constant]
+pub const RECEIPT_SEED: &[u8] = b"receipt";
+
+/// Collateral vault allocation: the spec allocation summary pins 170 bytes
+/// for base account plus ImmutableOwner TLV, and the deployed Token-2022
+/// program rejects `initialize_immutable_owner` below that size.
+pub const COLLATERAL_VAULT_SPACE: usize = 170;
+/// Classic SPL USDC vault allocation.
+pub const USDC_VAULT_SPACE: usize = 165;
+/// Classic SPL receipt mint allocation.
+pub const RECEIPT_MINT_SPACE: usize = 82;
 
 /// On-chain schema versions; bump on any layout change.
 #[constant]
