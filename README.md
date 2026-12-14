@@ -20,6 +20,11 @@ repayment, no pre-maturity liquidation, and no protocol absorption of losses.
 10. Initializes the mock venue with separate reserves and a price (`init_venue`)
 11. Updates the venue price, operator-only (`set_price`)
 12. Swaps exact collateral in for floor-priced USDC out via real token CPIs (`swap`)
+13. Refunds expired undrawn principal and collateral to fixed recipients (`refund_expired`)
+14. Collects the fixed debt and returns the recorded collateral (`repay`)
+15. Lets the original lender claim repayment without the receipt (`claim_repay`)
+16. Lets the original lender claim liquidation proceeds (`claim_proceeds`)
+17. Lets the borrower claim liquidation surplus (`claim_surplus`)
 
 Each loan owns isolated vaults; there are no shared pools. The market owns its
 oracle; each request maps to exactly one loan. Mock SPCX (Token-2022) is
@@ -110,7 +115,10 @@ re-verified, never accepted from callers.
 Terminal records (`Cancelled`/`Refunded`/`Settled`) never reopen; cleanup
 (`close_resolved`) only runs after every entitlement, fee and collateral
 obligation resolves. Receipts are informational: transfer or burn changes
-nothing about entitlement, eligibility or closure.
+nothing about entitlement, eligibility or closure. Default marking and the
+liquidation sale itself (IX-13/IX-16) are still planned — claim tests seed
+liquidated states rather than executing a sale on-chain, and no
+`close_resolved` cleanup instruction exists yet.
 
 ### Happy-path token flow (100 SPCX @ 125 USDC, 10% buffer, 50% LTV)
 
@@ -246,6 +254,59 @@ Verifies:
 - pays exactly P and sets maturity from the draw timestamp.
 - Rejects wrong-state, wrong-terms, and past-deadline drawdowns (`DrawdownExpired`, `InvalidState`).
 - Skips the LTV gate but still requires a fresh oracle and secured custody (`OracleStale`, `CollateralNotSecured`).
+
+### refund_expired
+
+Refunds expired undrawn principal and collateral to fixed recipient ATAs; either party can trigger it.
+
+Verifies:
+
+- returns exactly P to the lender and Q to the borrower at the deadline, callable by either party; ATA rent is charged to the actor.
+- lands in `Refunded` with lender, surplus, fee, and collateral all resolved.
+- Rejects a repeat refund (`InvalidState`).
+
+### repay
+
+Collects the fixed stored debt and returns the recorded collateral, maturing inclusively.
+
+Verifies:
+
+- only the borrower can repay; a lender attempt fails (`Unauthorized`).
+- demands the exact debt down to the unit; one unit short fails with insufficient funds.
+- repays at or before maturity, rejects after it (`RepaymentExpired`).
+- records the lender entitlement and fee without resolving them; repeat repays fail (`InvalidState`).
+- borrower-as-treasury still records the fee paid.
+- a frozen collateral vault fails the transfer without partial effects.
+
+### claim_repay
+
+Lets the original lender claim an exactly-repaid loan; the receipt is informational only.
+
+Verifies:
+
+- only the original lender claims, even after the receipt is burned (`Unauthorized`).
+- pays exactly the recorded entitlement and settles the loan.
+- Rejects repeat claims (`InvalidState`).
+
+### claim_proceeds
+
+Lets the original lender claim liquidation proceeds from a liquidated loan.
+
+Verifies:
+
+- only the original lender claims proceeds (`Unauthorized`).
+- works in either claim order with no expiry; first claim keeps `Liquidated`, second settles.
+- Rejects replays (`AlreadyClaimed`) and post-settlement claims (`InvalidState`).
+
+### claim_surplus
+
+Lets the borrower claim leftover liquidation surplus from a liquidated loan.
+
+Verifies:
+
+- only the borrower claims surplus (`Unauthorized`).
+- pays the exact surplus alongside the lender's proceeds, in either order.
+- each claim entry point works independently of the others.
 
 ### init_venue
 
