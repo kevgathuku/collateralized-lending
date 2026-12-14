@@ -76,9 +76,7 @@ Domain language lives in [`GLOSSARY.md`](GLOSSARY.md); trade-offs live in
 | `collateralized_lending` | `Dk4rqKtP5ArGcRGHziScEAnoxDwWxYmXMtjV4wusxDNT` | Markets, requests, loans, oracle, receipts |
 | `test_swap` | `94vFGPDXD3uMvwjpgobtqUXGU3gVYVuTxEGnVdGPbhh5` | Executable mock venue with real token CPIs |
 
-No devnet program IDs exist yet: `Anchor.toml` declares `[programs.localnet]`
-only. Concrete devnet keys and the deployment manifest are tracked work (bead
-`zpe`).
+The [controlled devnet workflow](docs/devnet.md) generates profile-specific program IDs, builds and deploys both programs, and records the public configuration in a deployment manifest.
 
 ### PDA map
 
@@ -156,7 +154,7 @@ Wallet for the provider (see `Anchor.toml`):
 ## Commands
 
 ```bash
-# build both programs (lending tests embed test_swap.so)
+# build both programs (lending integration tests load both artifacts)
 anchor build --ignore-keys --arch v0 --program-name test_swap
 anchor build --ignore-keys --arch v0 --program-name collateralized_lending
 # lint, test, and the requirement-traceability gate (mirrors CI)

@@ -13,7 +13,10 @@ pub use financial::*;
 pub use instructions::*;
 pub use state::*;
 
+#[cfg(not(devnet_program_id))]
 declare_id!("Dk4rqKtP5ArGcRGHziScEAnoxDwWxYmXMtjV4wusxDNT");
+#[cfg(devnet_program_id)]
+declare_id!(Pubkey::from_str_const(env!("LENDING_PROGRAM_ID")));
 
 /// Risk level: high. Market bootstrap pins custody-adjacent identities and
 /// the executable liquidation venue; oracle observations gate new exposure.

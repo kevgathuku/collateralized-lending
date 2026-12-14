@@ -888,9 +888,11 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-spl",
+ "base64 0.22.1",
  "borsh",
  "litesvm",
  "litesvm-token",
+ "serde_json",
  "sha2 0.10.9",
  "solana-account",
  "solana-address 2.6.1",
@@ -903,6 +905,7 @@ dependencies = [
  "solana-transaction",
  "spl-token-2022-interface 3.1.2",
  "test-swap",
+ "wincode",
 ]
 
 [[package]]

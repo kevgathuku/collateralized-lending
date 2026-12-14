@@ -13,7 +13,10 @@ pub use error::ErrorCode;
 pub use state::*;
 pub use token_profile::*;
 
+#[cfg(not(devnet_program_id))]
 declare_id!("94vFGPDXD3uMvwjpgobtqUXGU3gVYVuTxEGnVdGPbhh5");
+#[cfg(devnet_program_id)]
+declare_id!(Pubkey::from_str_const(env!("TEST_SWAP_PROGRAM_ID")));
 
 #[program]
 pub mod test_swap {

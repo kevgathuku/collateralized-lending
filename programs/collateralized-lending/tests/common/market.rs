@@ -142,22 +142,10 @@ pub fn boot() -> Fixture {
     svm.airdrop(&bootstrap.pubkey(), BOOTSTRAP_LAMPORTS)
         .expect("airdrop bootstrap");
 
-    svm.add_program(
-        LENDING_ID,
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../target/deploy/collateralized_lending.so"
-        )),
-    )
-    .unwrap_or_else(|error| panic!("load collateralized_lending.so: {error:?}"));
-    svm.add_program(
-        test_swap::ID,
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../target/deploy/test_swap.so"
-        )),
-    )
-    .unwrap_or_else(|error| panic!("load test_swap.so: {error:?}"));
+    svm.add_program(LENDING_ID, &artifact("collateralized_lending"))
+        .unwrap_or_else(|error| panic!("load collateralized_lending.so: {error:?}"));
+    svm.add_program(test_swap::ID, &artifact("test_swap"))
+        .unwrap_or_else(|error| panic!("load test_swap.so: {error:?}"));
 
     let operator = bootstrap.pubkey();
     let collateral_mint = Pubkey::new_unique();
@@ -447,4 +435,10 @@ pub fn read_clock(svm: &LiteSVM) -> Clock {
 
 pub fn set_clock(svm: &mut LiteSVM, clock: &Clock) {
     svm.set_sysvar(clock);
+}
+
+pub fn artifact(program: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/deploy/{program}.so"));
+    std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }

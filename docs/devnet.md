@@ -1,0 +1,40 @@
+# Controlled devnet profile
+
+This profile uses six-decimal Mock SPCX under Token-2022 and six-decimal Mock USDC under classic SPL Token. The operator retains both mint authorities. Neither mint has a freeze authority or optional mint extensions. Both mocks have no backing or redemption value. The market uses the operator-controlled test oracle and the pinned test-swap program with separate reserves.
+
+## Build and rehearse
+
+Use Rust 1.98.1, Solana CLI 4.1.2, cargo-build-sbf 4.1.0, and platform-tools v1.57 with SBF Rust 1.95.0. The profile builds SBF v0 for public devnet and LiteSVM 0.16.0. The live runner also uses Bash, curl, and Python 3.
+
+```bash
+scripts/devnet.sh keys demo
+scripts/devnet.sh build demo
+scripts/devnet.sh local-test demo
+```
+
+The first command prints public addresses and creates seven keypairs in `tmp/devnet/demo/` under a restrictive umask. Keep this directory private. Reusing the profile name preserves its identities. The operator signs bootstrap, administration, oracle publication, mock issuance, venue configuration, and treasury operations. Borrower and lender use independent wallets. The build compiles the bootstrap and both program IDs into the profile’s binaries. It writes the binaries under the profile’s `sbf/` directory.
+
+## Deploy and run
+
+Fund the printed operator address with devnet SOL for program account and temporary loader buffer rent, transaction fees, and test account rent. The runner funds the borrower and lender from that wallet. Use one runner per profile. Commands default to `https://api.devnet.solana.com`. Set `DEVNET_RPC_URL` to use another devnet endpoint. Live commands verify genesis `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` before sending transactions.
+
+```bash
+scripts/devnet.sh deploy demo
+scripts/devnet.sh run demo
+# After the logged on-chain refund deadline:
+scripts/devnet.sh refund demo
+```
+
+- `deploy` builds both programs, writes the public manifest, verifies deployed executable bytes at the generated addresses, initializes the mock mints, venue, market and oracle, and funds reserve inventory and actor accounts. Running it again reuses matching programs and tops up inventory. Use a new profile for a different build or identity.
+- `run` repays a loan and claims repayment as the original lender. A second loan defaults after the on-chain maturity, sells through the test venue after an oracle and venue price update, and pays the lender, treasury, and borrower. It donates seven Mock USDC base units to the loan vault to exercise the cleanup sweep. It checks each payout, reserve changes, removal of protocol records and vaults, and return of rent to the recorded payers.
+- `run` also funds a third loan without drawing it down and records its request ID and refund deadline. `refund` uses that ID to return the principal to the original lender and collateral to the borrower, then closes the records. The fixed 24-hour drawdown window uses chain time. If called early, the command prints the eligibility timestamp and the pending refund remains available.
+- The profile writes public configuration and derived addresses to `manifest.json`, transaction signatures and scenario outcomes to `runtime.log`, and the undrawn request ID to `pending-refund.txt`. A timeout can follow a successful submission. Check the logged signature and loan address before retrying a failed run.
+
+## Runtime verification
+
+| Environment | Result |
+| --- | --- |
+| LiteSVM with generated profile identities and SBF v0 | Setup, repeated setup, repayment and claim, default sale and surplus, sweep, refund and cleanup passed. The local test advances the LiteSVM clock to reach maturity and the refund deadline. |
+| Public devnet, 2026-12-14 | Genesis verified and RPC reported Agave 4.5.0. Both faucet requests were rejected and the operator balance was 0 SOL. Deployment and live scenario transactions remain unverified. |
+
+The runtime results apply to the controlled mock profile. Actual SPCX, production price feeds and Jupiter remain outside this milestone. See the [program specification](../spec/Program_Specification.md) for the approved rules and [Solana’s cluster documentation](https://solana.com/developers/docs/references/clusters) for devnet RPC and faucet information.
