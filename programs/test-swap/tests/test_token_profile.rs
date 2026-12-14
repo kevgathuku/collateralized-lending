@@ -4,6 +4,7 @@ use test_swap::{is_base_mint, token_account_extensions_ok, BASE_MINT_LEN, BASE_T
 
 fn with_tlv(base_len: usize, entries: &[(u16, &[u8])], trailing: &[u8]) -> Vec<u8> {
     let mut data = vec![0xA5u8; base_len];
+    data.push(2); // Token-2022 AccountType::Account precedes the TLV entries.
     for (ty, value) in entries {
         data.extend_from_slice(&ty.to_le_bytes());
         data.extend_from_slice(&(value.len() as u16).to_le_bytes());
@@ -30,6 +31,21 @@ fn req_46_token_account_allows_base_or_immutable_owner_only() {
     assert!(token_account_extensions_ok(&with_tlv(
         BASE_TOKEN_ACCOUNT_LEN,
         &[(7, &[])],
+        &[]
+    )));
+    let mut invalid_type = with_tlv(BASE_TOKEN_ACCOUNT_LEN, &[(7, &[])], &[]);
+    invalid_type[BASE_TOKEN_ACCOUNT_LEN] = 1;
+    assert!(!token_account_extensions_ok(&invalid_type));
+    invalid_type.remove(BASE_TOKEN_ACCOUNT_LEN);
+    assert!(!token_account_extensions_ok(&invalid_type));
+    assert!(!token_account_extensions_ok(&with_tlv(
+        BASE_TOKEN_ACCOUNT_LEN,
+        &[(7, &[0])],
+        &[]
+    )));
+    assert!(!token_account_extensions_ok(&with_tlv(
+        BASE_TOKEN_ACCOUNT_LEN,
+        &[(7, &[]), (7, &[])],
         &[]
     )));
     // Too short to hold even a header.

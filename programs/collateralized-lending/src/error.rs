@@ -65,4 +65,8 @@ pub enum ErrorCode {
     InvalidDestination,
     #[msg("Repayment does not match the stored debt")]
     InvalidRepaymentAmount,
+    #[msg("Sale proceeds are below the effective minimum")]
+    InsufficientProceeds,
+    #[msg("Loan has unresolved obligations")]
+    OutstandingObligations,
 }

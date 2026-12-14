@@ -63,24 +63,24 @@ pub struct RecoverySnapshot {
 
 pub struct RecoveryFixture {
     pub svm: litesvm::LiteSVM,
-    ids: Ids,
-    admin: Keypair,
+    pub ids: Ids,
+    pub admin: Keypair,
     pub borrower: Keypair,
     pub lender: Keypair,
-    borrower_collateral_source: Pubkey,
-    lender_usdc_source: Pubkey,
+    pub borrower_collateral_source: Pubkey,
+    pub lender_usdc_source: Pubkey,
     pub loan: Pubkey,
-    vault_authority: Pubkey,
+    pub vault_authority: Pubkey,
     pub collateral_vault: Pubkey,
-    usdc_vault: Pubkey,
+    pub usdc_vault: Pubkey,
     pub receipt: Pubkey,
     pub receipt_ata: Pubkey,
     pub borrower_usdc_ata: Pubkey,
     pub borrower_collateral_ata: Pubkey,
     pub lender_usdc_ata: Pubkey,
-    treasury: Pubkey,
-    treasury_usdc_ata: Pubkey,
-    deadline: i64,
+    pub treasury: Pubkey,
+    pub treasury_usdc_ata: Pubkey,
+    pub deadline: i64,
     borrower_receipt_account: Option<Pubkey>,
 }
 
@@ -167,26 +167,28 @@ impl RecoveryFixture {
         ] {
             send(&mut svm, &borrower_signer, &[&borrower_signer], instruction).unwrap();
         }
-        send(
-            &mut svm,
-            &lender_signer,
-            &[&lender_signer],
-            fund_loan_ix(
-                ids,
-                lender,
-                request,
-                loan,
-                collateral_vault,
-                vault_authority,
-                usdc_vault,
-                lender_usdc_source,
-                receipt,
-                receipt_ata,
-                &terms,
-            ),
-        )
-        .unwrap();
-        if state != Funded {
+        if state != Accepted {
+            send(
+                &mut svm,
+                &lender_signer,
+                &[&lender_signer],
+                fund_loan_ix(
+                    ids,
+                    lender,
+                    request,
+                    loan,
+                    collateral_vault,
+                    vault_authority,
+                    usdc_vault,
+                    lender_usdc_source,
+                    receipt,
+                    receipt_ata,
+                    &terms,
+                ),
+            )
+            .unwrap();
+        }
+        if !matches!(state, Funded | Accepted) {
             send(
                 &mut svm,
                 &borrower_signer,
@@ -214,7 +216,10 @@ impl RecoveryFixture {
             );
         }
         let mut record = read_loan(&svm, loan).unwrap();
-        let deadline = record.maturity.or(record.draw_deadline).unwrap();
+        let deadline = record
+            .maturity
+            .or(record.draw_deadline)
+            .unwrap_or(record.funding_deadline);
         if state == Liquidated {
             // IX-13 is a separate ticket. Seed its post-sale record and vault balances.
             record.state = Liquidated;
@@ -246,6 +251,9 @@ impl RecoveryFixture {
             (ids.collateral_mint, collateral_vault, TOKEN_2022_PROGRAM),
             (ids.usdc_mint, usdc_vault, CLASSIC_TOKEN_PROGRAM),
         ] {
+            if svm.get_account(&vault).is_none() {
+                continue;
+            }
             mint_to(
                 &mut svm,
                 &admin,

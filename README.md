@@ -115,10 +115,12 @@ re-verified, never accepted from callers.
 Terminal records (`Cancelled`/`Refunded`/`Settled`) never reopen; cleanup
 (`close_resolved`) only runs after every entitlement, fee and collateral
 obligation resolves. Receipts are informational: transfer or burn changes
-nothing about entitlement, eligibility or closure. Default marking and the
-liquidation sale itself (IX-13/IX-16) are still planned — claim tests seed
-liquidated states rather than executing a sale on-chain, and no
-`close_resolved` cleanup instruction exists yet.
+nothing about entitlement, eligibility or closure. Anyone may mark an Active loan
+defaulted after maturity. The original lender can then sell the recorded
+collateral through the configured test venue, subject to a fresh oracle floor
+and any higher minimum the lender supplies. Settlement uses the actual USDC
+received. After claims resolve, anyone can sweep remaining vault balances to the
+borrower's ATAs and return protocol account rent to the recorded payers.
 
 ### Happy-path token flow (100 SPCX @ 125 USDC, 10% buffer, 50% LTV)
 

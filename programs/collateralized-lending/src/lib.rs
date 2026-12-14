@@ -126,4 +126,17 @@ pub mod collateralized_lending {
     pub fn claim_surplus(ctx: Context<ClaimRecovery>) -> Result<()> {
         handle_claim_surplus(ctx.accounts)
     }
+    /// IX-16: anyone may mark an overdue Active loan Defaulted.
+    pub fn mark_default(ctx: Context<MarkDefault>) -> Result<()> {
+        handle_mark_default(ctx.accounts)
+    }
+    /// IX-13: the original lender sells the loan's recorded collateral.
+    pub fn settle_default(ctx: Context<SettleDefault>, min_proceeds: u64) -> Result<()> {
+        handle_settle_default(ctx.accounts, min_proceeds)
+    }
+
+    /// IX-17: sweep donations and close resolved protocol accounts.
+    pub fn close_resolved(ctx: Context<CloseResolved>) -> Result<()> {
+        handle_close_resolved(ctx.accounts)
+    }
 }

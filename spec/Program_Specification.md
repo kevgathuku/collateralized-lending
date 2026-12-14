@@ -686,6 +686,16 @@ The [origination sequence test](../programs/collateralized-lending/tests/test_or
 
 The [recovery sequence](../programs/collateralized-lending/tests/test_recovery_fuzz.rs) runs 24 seeds with 96 attempts per starting state (Funded, Active and Liquidated). It checks state and exact token balances after every attempt, including rejects caused by substituted accounts, and exercises recovery with a stale feed and a changed collateral issuer profile (REQ-27, REQ-29, REQ-44 through REQ-47, REQ-59). Liquidated accounts are seeded with post-sale allocations for the claim tests. Replay with `LENDING_FUZZ_SEED=<seed> cargo test -p collateralized-lending --test test_recovery_fuzz`.
 
+### Implementation and test traceability: default and terminal cleanup
+
+| Instructions | Coverage | Tests |
+| :---- | :---- | :---- |
+| IX-16 | Permissionless marking after strict maturity, independent of the oracle and token accounts (REQ-20, REQ-29, REQ-36, REQ-40) | [Default tests](../programs/collateralized-lending/tests/test_default.rs) and default sequence |
+| IX-13 | Pinned two-program CPI, age and proceeds floor boundaries, rollback and retry, exact sale deltas, waterfall and losses, independent claims (REQ-27, REQ-29 through REQ-31, REQ-43, REQ-45, REQ-46, REQ-49, REQ-51, REQ-54, REQ-55, REQ-57, REQ-59, REQ-63) | [Default tests](../programs/collateralized-lending/tests/test_default.rs), [Token-2022 profile tests](../programs/test-swap/tests/test_token_profile.rs) and default sequence |
+| IX-17 | Pending-claim rejection, canonical gift destinations, omitted unfunded vaults, atomic rollback, recorded rent payers and preserved request sequence (REQ-29, REQ-36, REQ-41, REQ-42, REQ-45 through REQ-48, REQ-57 through REQ-60) | [Default tests](../programs/collateralized-lending/tests/test_default.rs) and default sequence |
+
+The [default sequence](../programs/collateralized-lending/tests/test_default_fuzz.rs) runs 24 seeds with 96 attempts each against both built programs. It compares default, sale, repayment, claims and cleanup against a separate state and balance model after every attempt. Rejections also compare account snapshots. Replay with `LENDING_FUZZ_SEED=<seed> cargo test -p collateralized-lending --test test_default_fuzz`.
+
 ## Decisions and remaining work
 
 Policy and derivation/layout decisions for this devnet profile are resolved. Remaining work is implementation, requirement-named tests/fuzzing, deployment manifest/key/mint generation, deployment, reserve funding and end-to-end testing. Actual-SPCX/production-oracle/Jupiter compatibility remains outside this milestone.

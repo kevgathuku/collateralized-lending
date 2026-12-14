@@ -6,12 +6,8 @@ use anchor_spl::{
     token_2022,
     token_interface::{Mint, TokenAccount as InterfaceTokenAccount, TokenInterface},
 };
-use test_swap::{BASE_TOKEN_ACCOUNT_LEN, IMMUTABLE_OWNER_TYPE};
-
-/// `AccountType::Account` discriminator stored at the start of the
-/// Token-2022 TLV region by current versions (`Uninitialized` = 0,
-/// `Mint` = 1, `Account` = 2).
-pub const ACCOUNT_TYPE_ACCOUNT: u8 = 2;
+pub use test_swap::ACCOUNT_TYPE_ACCOUNT;
+use test_swap::{has_immutable_owner, token_account_extensions_ok, BASE_TOKEN_ACCOUNT_LEN};
 
 use crate::{
     constants::*,
@@ -49,12 +45,6 @@ fn create_pda_account<'info>(
     Ok(())
 }
 
-fn has_immutable_owner(data: &[u8]) -> bool {
-    data.len() == COLLATERAL_VAULT_SPACE
-        && data[BASE_TOKEN_ACCOUNT_LEN] == ACCOUNT_TYPE_ACCOUNT
-        && data[BASE_TOKEN_ACCOUNT_LEN + 1..] == [IMMUTABLE_OWNER_TYPE as u8, 0, 0, 0]
-}
-
 /// Verify a Token-2022 collateral vault: canonical program, exact
 /// ImmutableOwner shape, pinned mint and loan authority. Returns the balance.
 ///
@@ -62,7 +52,11 @@ fn has_immutable_owner(data: &[u8]) -> bool {
 /// `[165]` is `AccountType::Account` (2) and `[166..170]` is the
 /// zero-length ImmutableOwner entry. Verified byte-for-byte against LiteSVM
 /// fixtures; any other extension or shape fails.
-fn check_collateral_vault(vault: &AccountInfo, mint: &Pubkey, authority: &Pubkey) -> Result<u64> {
+pub(super) fn check_collateral_vault(
+    vault: &AccountInfo,
+    mint: &Pubkey,
+    authority: &Pubkey,
+) -> Result<u64> {
     require_keys_eq!(
         *vault.owner,
         TOKEN_2022_PROGRAM,
@@ -89,7 +83,11 @@ fn check_collateral_vault(vault: &AccountInfo, mint: &Pubkey, authority: &Pubkey
 
 /// Verify a classic SPL USDC vault: program, shape, mint and authority.
 /// Returns the balance.
-fn check_usdc_vault(vault: &AccountInfo, mint: &Pubkey, authority: &Pubkey) -> Result<u64> {
+pub(super) fn check_usdc_vault(
+    vault: &AccountInfo,
+    mint: &Pubkey,
+    authority: &Pubkey,
+) -> Result<u64> {
     require_keys_eq!(
         *vault.owner,
         CLASSIC_TOKEN_PROGRAM,
@@ -111,7 +109,7 @@ fn check_usdc_vault(vault: &AccountInfo, mint: &Pubkey, authority: &Pubkey) -> R
 /// Create the canonical ATA for a recipient when absent, then verify address,
 /// program owner, mint and token-account authority.
 #[allow(clippy::too_many_arguments)]
-fn create_ata_if_missing<'info>(
+pub(super) fn create_ata_if_missing<'info>(
     payer: &AccountInfo<'info>,
     ata: &AccountInfo<'info>,
     wallet: &AccountInfo<'info>,
@@ -187,7 +185,7 @@ fn quote_bounds(limits: &InitLimitsV1) -> QuoteBounds {
     }
 }
 
-fn resume_loan(loan: &Loan) -> Result<LoanLifecycle> {
+pub(super) fn resume_loan(loan: &Loan) -> Result<LoanLifecycle> {
     LoanLifecycle::resume(
         loan.state.into(),
         loan.terms.duration_seconds,
@@ -311,7 +309,7 @@ pub fn handle_accept_and_deposit(
         );
         let data = source.try_borrow_data()?;
         require!(
-            data.len() == BASE_TOKEN_ACCOUNT_LEN || has_immutable_owner(&data),
+            token_account_extensions_ok(&data),
             ErrorCode::InvalidCollateralProfile
         );
     }
@@ -1365,7 +1363,7 @@ fn read_transfer_account(account: &AccountInfo) -> Result<InterfaceTokenAccount>
     InterfaceTokenAccount::try_deserialize(&mut &account.try_borrow_data()?[..])
 }
 
-fn transfer_exact<'info>(
+pub(super) fn transfer_exact<'info>(
     program: Pubkey,
     transfer: anchor_spl::token_interface::TransferChecked<'info>,
     seeds: &[&[&[u8]]],
@@ -1446,7 +1444,7 @@ impl<'info> RecoveryUsdc<'info> {
         )
     }
 
-    fn pay_usdc(
+    pub(super) fn pay_usdc(
         &self,
         to: &AccountInfo<'info>,
         recipient: &AccountInfo<'info>,

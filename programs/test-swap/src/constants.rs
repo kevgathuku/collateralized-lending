@@ -34,6 +34,8 @@ pub const TOKEN_2022_PROGRAM: Pubkey = pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHn
 pub const BASE_MINT_LEN: usize = 82;
 /// Base Token-2022 Account length: no extensions.
 pub const BASE_TOKEN_ACCOUNT_LEN: usize = 165;
+/// Token-2022 AccountType::Account, immediately before the TLV entries.
+pub const ACCOUNT_TYPE_ACCOUNT: u8 = 2;
 /// `ExtensionType::ImmutableOwner` discriminant: the only permitted account
 /// extension. It carries no data (4-byte TLV header only).
 pub const IMMUTABLE_OWNER_TYPE: u16 = 7;
