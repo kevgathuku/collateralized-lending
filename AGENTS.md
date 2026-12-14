@@ -20,8 +20,9 @@ live in `scripts/traceability-baseline.json`, each with justification):
    Gaps land in the spec and tests first, never in a claim of completion.
 
 For each implementation handoff, run `scripts/handoff.py --ticket <id>` and
-fill in its red/green evidence fields. Passing example tests alone do not
-satisfy a Rule requirement's sequence-fuzzing obligation.
+fill in its red/green evidence fields. Once a task is done, file the findings
+to mempal under the `collateralized_lending` wing. Passing example tests alone
+do not satisfy a Rule requirement's sequence-fuzzing obligation.
 
 <!-- graft:start -->
 ## Graft — repo context graph
