@@ -25,6 +25,9 @@ repayment, no pre-maturity liquidation, and no protocol absorption of losses.
 15. Lets the original lender claim repayment without the receipt (`claim_repay`)
 16. Lets the original lender claim liquidation proceeds (`claim_proceeds`)
 17. Lets the borrower claim liquidation surplus (`claim_surplus`)
+18. Marks an overdue Active loan Defaulted; permissionless, nothing moves (`mark_default`)
+19. Sells the recorded collateral through the venue with a lender minimum (`settle_default`)
+20. Sweeps donations and closes resolved protocol accounts (`close_resolved`)
 
 Each loan owns isolated vaults; there are no shared pools. The market owns its
 oracle; each request maps to exactly one loan. Mock SPCX (Token-2022) is
@@ -155,8 +158,8 @@ Wallet for the provider (see `Anchor.toml`):
 
 ```bash
 # build both programs (lending integration tests load both artifacts)
-anchor build --ignore-keys --arch v0 --program-name test_swap
-anchor build --ignore-keys --arch v0 --program-name collateralized_lending
+anchor build --ignore-keys --arch v0 --tools-version v1.57 --program-name test_swap
+anchor build --ignore-keys --arch v0 --tools-version v1.57 --program-name collateralized_lending
 # lint, test, and the requirement-traceability gate (mirrors CI)
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
@@ -308,6 +311,34 @@ Verifies:
 - pays the exact surplus alongside the lender's proceeds, in either order.
 - each claim entry point works independently of the others.
 
+### mark_default
+
+Marks an overdue Active loan Defaulted. Permissionless: anyone may call it, no tokens move, and no oracle is read.
+
+Verifies:
+
+- marks Active → Defaulted strictly after maturity; at-or-before maturity fails (`LoanNotMatured`).
+- moves no tokens and reads no oracle.
+
+### settle_default
+
+Sells the loan's recorded collateral through the configured test venue: real swap CPI, floor-priced by a fresh oracle, bounded below by a lender-supplied minimum. Records the actual USDC received.
+
+Verifies:
+
+- executes a real venue swap and records the actual proceeds for the waterfall.
+- rejects bad routes and retries atomic CPI failures without partial state.
+- rejects a stale price feed (`OracleStale`) and proceeds below the lender minimum (`InsufficientProceeds`).
+
+### close_resolved
+
+Sweeps donations and closes resolved protocol accounts, returning rent to the recorded payers.
+
+Verifies:
+
+- sweeps gift balances and returns each account's rent.
+- closes cancelled drafts and unfunded loans that never opened USDC vaults.
+
 ### init_venue
 
 Initializes the venue with separate collateral/USDC reserves and an initial price.
@@ -376,7 +407,7 @@ Verifies:
 
 ### sequence fuzz
 
-Randomized instruction sequences over market config, origination, recovery, and venue swaps check every scoped rule after each attempted step — including rejections, which must leave program state and token balances unchanged. Replay a failing seed with `LENDING_FUZZ_SEED=<seed>`.
+Randomized instruction sequences over market config, origination, recovery, default/close, and venue swaps check every scoped rule after each attempted step — including rejections, which must leave program state and token balances unchanged. Replay a failing seed with `LENDING_FUZZ_SEED=<seed>`.
 
 ## Notes
 
