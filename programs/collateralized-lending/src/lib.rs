@@ -102,4 +102,28 @@ pub mod collateralized_lending {
     pub fn draw_down(ctx: Context<DrawDown>, expected_terms: TermsV1) -> Result<()> {
         crate::instructions::loans::handle_draw_down(ctx, expected_terms)
     }
+    /// IX-10: return expired undrawn principal and collateral.
+    pub fn refund_expired(ctx: Context<RefundExpired>) -> Result<()> {
+        handle_refund_expired(ctx.accounts)
+    }
+
+    /// IX-11: collect the fixed debt and return the recorded collateral.
+    pub fn repay(ctx: Context<Repay>) -> Result<()> {
+        handle_repay(ctx.accounts)
+    }
+
+    /// IX-12: original lender claims repayment.
+    pub fn claim_repay(ctx: Context<ClaimRecovery>) -> Result<()> {
+        handle_claim_repay(ctx.accounts)
+    }
+
+    /// IX-14: original lender claims liquidation recovery.
+    pub fn claim_proceeds(ctx: Context<ClaimRecovery>) -> Result<()> {
+        handle_claim_proceeds(ctx.accounts)
+    }
+
+    /// IX-15: borrower claims liquidation surplus.
+    pub fn claim_surplus(ctx: Context<ClaimRecovery>) -> Result<()> {
+        handle_claim_surplus(ctx.accounts)
+    }
 }

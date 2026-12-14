@@ -676,6 +676,16 @@ IX-04, IX-05 and IX-07 through IX-09 have LiteSVM instruction tests that load th
 
 The [origination sequence test](../programs/collateralized-lending/tests/test_origination_fuzz.rs) runs 24 seeds with 96 attempts each. It compares outcomes to a separate state model, checks account data and token balance rollback on rejection, and verifies that vault donations are excluded from the recorded terms and payouts. Replay with `LENDING_FUZZ_SEED=<seed> cargo test -p collateralized-lending --test test_origination_fuzz`. Each suite uses the bootstrap identity configured for its SBF build.
 
+### Implementation and test traceability: repayment, refund and claims
+
+| Instructions | Coverage | Tests |
+| :---- | :---- | :---- |
+| IX-10 | Either party can refund at the deadline, with exact principal and collateral returns to fixed recipients and ATA rent charged to the actor (REQ-25, REQ-38, REQ-39, REQ-47, REQ-48, REQ-57) | [Recovery tests](../programs/collateralized-lending/tests/test_recovery.rs) and recovery sequence |
+| IX-11, IX-12 | Exact stored debt and fee, inclusive maturity, atomic collateral release and an original-lender claim independent of the receipt (REQ-18, REQ-19, REQ-21, REQ-40, REQ-43, REQ-49, REQ-51) | [Recovery tests](../programs/collateralized-lending/tests/test_recovery.rs) and recovery sequence |
+| IX-14, IX-15 | Fixed recipient payouts in either order without expiry, replay rejection and transition to Settled after both claims (REQ-26, REQ-31, REQ-36, REQ-41) | [Recovery tests](../programs/collateralized-lending/tests/test_recovery.rs) and recovery sequence |
+
+The [recovery sequence](../programs/collateralized-lending/tests/test_recovery_fuzz.rs) runs 24 seeds with 96 attempts per starting state (Funded, Active and Liquidated). It checks state and exact token balances after every attempt, including rejects caused by substituted accounts, and exercises recovery with a stale feed and a changed collateral issuer profile (REQ-27, REQ-29, REQ-44 through REQ-47, REQ-59). Liquidated accounts are seeded with post-sale allocations for the claim tests. Replay with `LENDING_FUZZ_SEED=<seed> cargo test -p collateralized-lending --test test_recovery_fuzz`.
+
 ## Decisions and remaining work
 
 Policy and derivation/layout decisions for this devnet profile are resolved. Remaining work is implementation, requirement-named tests/fuzzing, deployment manifest/key/mint generation, deployment, reserve funding and end-to-end testing. Actual-SPCX/production-oracle/Jupiter compatibility remains outside this milestone.

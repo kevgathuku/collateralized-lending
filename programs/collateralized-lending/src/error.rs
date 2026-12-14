@@ -57,4 +57,12 @@ pub enum ErrorCode {
     OracleUnavailable,
     #[msg("Oracle observation is older than the maximum age")]
     OracleStale,
+    #[msg("This entitlement has already been resolved")]
+    AlreadyClaimed,
+    #[msg("No borrower surplus is available")]
+    NoSurplus,
+    #[msg("Payout destination is not the recipient's canonical token account")]
+    InvalidDestination,
+    #[msg("Repayment does not match the stored debt")]
+    InvalidRepaymentAmount,
 }

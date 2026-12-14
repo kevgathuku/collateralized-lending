@@ -1211,3 +1211,422 @@ pub struct DrawDown<'info> {
     pub system_program: Program<'info, System>,
     pub associated_token_program: Program<'info, associated_token::AssociatedToken>,
 }
+
+pub fn handle_refund_expired(accounts: &mut RefundExpired) -> Result<()> {
+    let custody = &mut accounts.custody;
+    let loan = &custody.loan;
+    let actor = custody.actor.key();
+    require!(
+        loan.borrower == actor || loan.original_lender == Some(actor),
+        ErrorCode::Unauthorized
+    );
+    let next = resume_loan(loan)?
+        .transition(Action::Refund, Clock::get()?.unix_timestamp)
+        .map_err(map_lifecycle_error)?;
+
+    custody.pay_usdc(
+        &accounts.lender_usdc_ata,
+        &accounts.original_lender.to_account_info(),
+        loan.terms.principal,
+    )?;
+    accounts
+        .collateral
+        .return_collateral(custody, &accounts.borrower.to_account_info())?;
+
+    custody.loan.state = next.state().into();
+    custody.loan.lender_resolved = true;
+    custody.loan.surplus_resolved = true;
+    custody.loan.fee_resolved = true;
+    custody.loan.collateral_resolved = true;
+    Ok(())
+}
+
+pub fn handle_repay(accounts: &mut Repay) -> Result<()> {
+    let custody = &mut accounts.custody;
+    let loan = &custody.loan;
+    require_keys_eq!(custody.actor.key(), loan.borrower, ErrorCode::Unauthorized);
+    let next = resume_loan(loan)?
+        .transition(Action::Repay, Clock::get()?.unix_timestamp)
+        .map_err(map_lifecycle_error)?;
+
+    let terms = loan.terms;
+    let lender_due = terms
+        .principal
+        .checked_add(terms.interest)
+        .ok_or(error!(ErrorCode::ArithmeticError))?;
+    require!(
+        lender_due.checked_add(terms.fee) == Some(terms.repayment_total),
+        ErrorCode::InvalidRepaymentAmount
+    );
+    check_usdc_vault(
+        &accounts.borrower_usdc_source.to_account_info(),
+        &custody.usdc_mint.key(),
+        &loan.borrower,
+    )?;
+    let treasury = accounts.treasury.to_account_info();
+    let treasury_ata = accounts.treasury_usdc_ata.to_account_info();
+    require_keys_eq!(
+        treasury_ata.key(),
+        associated_token::get_associated_token_address_with_program_id(
+            treasury.key,
+            &custody.usdc_mint.key(),
+            &CLASSIC_TOKEN_PROGRAM,
+        ),
+        ErrorCode::InvalidDestination
+    );
+
+    custody.collect_usdc(&accounts.borrower_usdc_source, terms.repayment_total)?;
+    if terms.fee > 0 {
+        // Routing through custody also pays the fee when the treasury owns the repayment source.
+        custody.pay_usdc(&treasury_ata, &treasury, terms.fee)?;
+    }
+    accounts
+        .collateral
+        .return_collateral(custody, &custody.actor.to_account_info())?;
+
+    custody.loan.state = next.state().into();
+    custody.loan.lender_entitlement = lender_due;
+    custody.loan.lender_resolved = false;
+    custody.loan.surplus = 0;
+    custody.loan.surplus_resolved = true;
+    custody.loan.fee_paid = terms.fee;
+    custody.loan.fee_resolved = true;
+    custody.loan.collateral_resolved = true;
+    Ok(())
+}
+
+pub fn handle_claim_repay(accounts: &mut ClaimRecovery) -> Result<()> {
+    claim_recovery(accounts, LoanState::Repaid, ClaimRecipient::Lender)
+}
+
+pub fn handle_claim_proceeds(accounts: &mut ClaimRecovery) -> Result<()> {
+    claim_recovery(accounts, LoanState::Liquidated, ClaimRecipient::Lender)
+}
+
+pub fn handle_claim_surplus(accounts: &mut ClaimRecovery) -> Result<()> {
+    claim_recovery(accounts, LoanState::Liquidated, ClaimRecipient::Borrower)
+}
+
+enum ClaimRecipient {
+    Lender,
+    Borrower,
+}
+
+fn claim_recovery(
+    accounts: &mut ClaimRecovery,
+    state: LoanState,
+    recipient: ClaimRecipient,
+) -> Result<()> {
+    let custody = &mut accounts.custody;
+    let loan = &custody.loan;
+    let actor = custody.actor.key();
+    let recipient_wallet = match recipient {
+        ClaimRecipient::Lender => loan.original_lender,
+        ClaimRecipient::Borrower => Some(loan.borrower),
+    };
+    require!(recipient_wallet == Some(actor), ErrorCode::Unauthorized);
+    require!(loan.state == state, ErrorCode::InvalidState);
+
+    let (amount, lender_resolved, surplus_resolved) = match recipient {
+        ClaimRecipient::Borrower => {
+            require!(loan.surplus > 0, ErrorCode::NoSurplus);
+            require!(!loan.surplus_resolved, ErrorCode::AlreadyClaimed);
+            (loan.surplus, loan.lender_resolved, true)
+        }
+        ClaimRecipient::Lender => {
+            require!(
+                !loan.lender_resolved && loan.lender_entitlement > 0,
+                ErrorCode::AlreadyClaimed
+            );
+            (loan.lender_entitlement, true, loan.surplus_resolved)
+        }
+    };
+    let claims_pending =
+        !(lender_resolved && surplus_resolved && loan.fee_resolved && loan.collateral_resolved);
+    let next = resume_loan(loan)?
+        .transition(
+            Action::ResolveClaims { claims_pending },
+            Clock::get()?.unix_timestamp,
+        )
+        .map_err(map_lifecycle_error)?;
+
+    custody.pay_usdc(
+        &accounts.recipient_usdc_ata,
+        &custody.actor.to_account_info(),
+        amount,
+    )?;
+    custody.loan.lender_resolved = lender_resolved;
+    custody.loan.surplus_resolved = surplus_resolved;
+    custody.loan.state = next.state().into();
+    Ok(())
+}
+
+fn read_transfer_account(account: &AccountInfo) -> Result<InterfaceTokenAccount> {
+    InterfaceTokenAccount::try_deserialize(&mut &account.try_borrow_data()?[..])
+}
+
+fn transfer_exact<'info>(
+    program: Pubkey,
+    transfer: anchor_spl::token_interface::TransferChecked<'info>,
+    seeds: &[&[&[u8]]],
+    amount: u64,
+    decimals: u8,
+) -> Result<()> {
+    let source = transfer.from.clone();
+    let destination = transfer.to.clone();
+    let source_before = read_transfer_account(&source)?.amount;
+    let destination_before = read_transfer_account(&destination)?.amount;
+    token_2022::transfer_checked(
+        CpiContext::new_with_signer(program, transfer, seeds),
+        amount,
+        decimals,
+    )?;
+    require!(
+        source_before.checked_sub(read_transfer_account(&source)?.amount) == Some(amount)
+            && read_transfer_account(&destination)?
+                .amount
+                .checked_sub(destination_before)
+                == Some(amount),
+        ErrorCode::InvalidAmount
+    );
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct RecoveryUsdc<'info> {
+    #[account(mut)]
+    pub actor: Signer<'info>,
+    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump)]
+    pub market: Box<Account<'info, Market>>,
+    #[account(
+        mut, seeds = [LOAN_SEED, loan.request.as_ref()], bump = loan.bump,
+        has_one = market @ ErrorCode::InvalidAccount
+    )]
+    pub loan: Box<Account<'info, Loan>>,
+    #[account(
+        mut, address = loan.usdc_vault @ ErrorCode::InvalidAccount,
+        seeds = [USDC_VAULT_SEED, loan.key().as_ref()], bump,
+        token::mint = usdc_mint, token::authority = vault_authority,
+        token::token_program = usdc_token_program
+    )]
+    pub usdc_vault: Box<Account<'info, token::TokenAccount>>,
+    #[account(
+        address = market.usdc_mint @ ErrorCode::InvalidMint,
+        constraint = usdc_mint.decimals == market.usdc_decimals @ ErrorCode::InvalidMint
+    )]
+    pub usdc_mint: Box<Account<'info, token::Mint>>,
+    #[account(address = market.usdc_token_program @ ErrorCode::InvalidTokenProgram)]
+    pub usdc_token_program: Program<'info, token::Token>,
+    /// CHECK: address-only PDA used to sign token CPIs.
+    #[account(
+        address = loan.vault_authority @ ErrorCode::InvalidAccount,
+        seeds = [VAULT_AUTHORITY_SEED, loan.key().as_ref()], bump = loan.authority_bump
+    )]
+    pub vault_authority: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
+    pub associated_token_program: Program<'info, associated_token::AssociatedToken>,
+}
+
+impl<'info> RecoveryUsdc<'info> {
+    fn create_payout_ata(
+        &self,
+        ata: &AccountInfo<'info>,
+        recipient: &AccountInfo<'info>,
+        mint: &AccountInfo<'info>,
+        program: &AccountInfo<'info>,
+    ) -> Result<()> {
+        create_ata_if_missing(
+            &self.actor.to_account_info(),
+            ata,
+            recipient,
+            mint,
+            program,
+            &self.system_program.to_account_info(),
+            &self.associated_token_program,
+        )
+    }
+
+    fn pay_usdc(
+        &self,
+        to: &AccountInfo<'info>,
+        recipient: &AccountInfo<'info>,
+        amount: u64,
+    ) -> Result<()> {
+        self.create_payout_ata(
+            to,
+            recipient,
+            &self.usdc_mint.to_account_info(),
+            &self.usdc_token_program,
+        )?;
+        let loan_key = self.loan.key();
+        let seeds: &[&[u8]] = &[
+            VAULT_AUTHORITY_SEED,
+            loan_key.as_ref(),
+            &[self.loan.authority_bump],
+        ];
+        transfer_exact(
+            CLASSIC_TOKEN_PROGRAM,
+            token_2022::TransferChecked {
+                from: self.usdc_vault.to_account_info(),
+                to: to.clone(),
+                mint: self.usdc_mint.to_account_info(),
+                authority: self.vault_authority.to_account_info(),
+            },
+            &[seeds],
+            amount,
+            self.usdc_mint.decimals,
+        )
+    }
+
+    fn collect_usdc(&self, from: &AccountInfo<'info>, amount: u64) -> Result<()> {
+        transfer_exact(
+            CLASSIC_TOKEN_PROGRAM,
+            token_2022::TransferChecked {
+                from: from.clone(),
+                to: self.usdc_vault.to_account_info(),
+                mint: self.usdc_mint.to_account_info(),
+                authority: self.actor.to_account_info(),
+            },
+            &[],
+            amount,
+            self.usdc_mint.decimals,
+        )
+    }
+}
+
+#[derive(Accounts)]
+pub struct RecoveryCollateral<'info> {
+    #[account(mut)]
+    pub collateral_vault: Box<InterfaceAccount<'info, InterfaceTokenAccount>>,
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub collateral_token_program: Program<'info, token_2022::Token2022>,
+    /// CHECK: create_payout_ata verifies and creates the canonical destination.
+    #[account(mut)]
+    pub borrower_collateral_ata: UncheckedAccount<'info>,
+}
+
+impl<'info> RecoveryCollateral<'info> {
+    fn return_collateral(
+        &self,
+        custody: &RecoveryUsdc<'info>,
+        borrower: &AccountInfo<'info>,
+    ) -> Result<()> {
+        let loan = &custody.loan;
+        let loan_key = loan.key();
+        let vault = &self.collateral_vault;
+        let mint = &self.collateral_mint;
+        let vault_key = Pubkey::create_program_address(
+            &[
+                COLLATERAL_VAULT_SEED,
+                loan_key.as_ref(),
+                &[loan.collateral_vault_bump],
+            ],
+            &crate::ID,
+        )
+        .map_err(|_| error!(ErrorCode::InvalidAccount))?;
+        require_keys_eq!(vault_key, vault.key(), ErrorCode::InvalidAccount);
+        require_keys_eq!(
+            loan.collateral_vault,
+            vault.key(),
+            ErrorCode::InvalidAccount
+        );
+        require_keys_eq!(
+            mint.key(),
+            custody.market.collateral_mint,
+            ErrorCode::InvalidMint
+        );
+        require_eq!(
+            mint.decimals,
+            custody.market.collateral_decimals,
+            ErrorCode::InvalidMint
+        );
+        require_keys_eq!(
+            self.collateral_token_program.key(),
+            custody.market.collateral_token_program,
+            ErrorCode::InvalidTokenProgram
+        );
+        require_keys_eq!(
+            *vault.to_account_info().owner,
+            TOKEN_2022_PROGRAM,
+            ErrorCode::InvalidTokenProgram
+        );
+        require_keys_eq!(
+            *mint.to_account_info().owner,
+            TOKEN_2022_PROGRAM,
+            ErrorCode::InvalidTokenProgram
+        );
+        require_keys_eq!(vault.mint, mint.key(), ErrorCode::InvalidMint);
+        require_keys_eq!(
+            vault.owner,
+            custody.vault_authority.key(),
+            ErrorCode::InvalidAccount
+        );
+        require!(
+            vault.amount >= loan.terms.collateral_amount,
+            ErrorCode::CollateralNotSecured
+        );
+
+        let to = self.borrower_collateral_ata.to_account_info();
+        custody.create_payout_ata(
+            &to,
+            borrower,
+            &mint.to_account_info(),
+            &self.collateral_token_program,
+        )?;
+        let seeds: &[&[u8]] = &[
+            VAULT_AUTHORITY_SEED,
+            loan_key.as_ref(),
+            &[loan.authority_bump],
+        ];
+        transfer_exact(
+            TOKEN_2022_PROGRAM,
+            token_2022::TransferChecked {
+                from: vault.to_account_info(),
+                to,
+                mint: mint.to_account_info(),
+                authority: custody.vault_authority.to_account_info(),
+            },
+            &[seeds],
+            loan.terms.collateral_amount,
+            mint.decimals,
+        )
+    }
+}
+
+#[derive(Accounts)]
+pub struct RefundExpired<'info> {
+    pub custody: RecoveryUsdc<'info>,
+    pub collateral: RecoveryCollateral<'info>,
+    /// CHECK: recorded payout wallet, no signature required.
+    #[account(address = custody.loan.borrower @ ErrorCode::InvalidAccount)]
+    pub borrower: UncheckedAccount<'info>,
+    /// CHECK: recorded payout wallet, no signature required.
+    #[account(constraint = Some(original_lender.key()) == custody.loan.original_lender @ ErrorCode::InvalidAccount)]
+    pub original_lender: UncheckedAccount<'info>,
+    /// CHECK: verified as the original lender's canonical USDC ATA before payout.
+    #[account(mut)]
+    pub lender_usdc_ata: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Repay<'info> {
+    pub custody: RecoveryUsdc<'info>,
+    pub collateral: RecoveryCollateral<'info>,
+    /// CHECK: token program, mint and borrower authority are verified before debit.
+    #[account(mut)]
+    pub borrower_usdc_source: UncheckedAccount<'info>,
+    /// CHECK: fixed treasury payout wallet, no signature required.
+    #[account(address = custody.market.treasury_wallet @ ErrorCode::InvalidDestination)]
+    pub treasury: UncheckedAccount<'info>,
+    /// CHECK: validated as the fixed treasury's canonical USDC ATA.
+    #[account(mut)]
+    pub treasury_usdc_ata: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct ClaimRecovery<'info> {
+    pub custody: RecoveryUsdc<'info>,
+    /// CHECK: verified as the authorized actor's canonical USDC ATA before payout.
+    #[account(mut)]
+    pub recipient_usdc_ata: UncheckedAccount<'info>,
+}
