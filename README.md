@@ -161,13 +161,15 @@ marking.
 direnv allow
 # every gate, in order (mirrors CI):
 cargo fmt --all -- --check
-anchor build --ignore-keys
+anchor build --ignore-keys --arch v0 --program-name test_swap
+anchor build --ignore-keys --arch v0 --program-name collateralized_lending
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
 Tests are requirement-named (`test_<domain>.rs`) plus seeded Rule
 sequence-fuzz suites (`*_fuzz.rs`); replay a failing seed with
-`LENDING_FUZZ_SEED=<seed>`. The SBF artifact is embedded at compile time, so
-a missing `anchor build` fails loudly instead of silently skipping. Current
-stack: Anchor 1.2.2, LiteSVM 0.16, Rust 1.98.1.
+`LENDING_FUZZ_SEED=<seed>`. Build the test swap first because lending's tests
+embed `test_swap.so` at compile time, including during Anchor's lending IDL
+build. Use SBF v0 for the LiteSVM fixtures. Current stack: Anchor 1.2.2,
+LiteSVM 0.16, Rust 1.98.1.

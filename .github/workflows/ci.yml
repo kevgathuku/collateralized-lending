@@ -47,8 +47,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Build program
-        run: anchor build --ignore-keys
+      - name: Build SBF programs and IDLs
+        # Lending tests embed test_swap.so, including when Anchor builds the lending IDL.
+        run: |
+          anchor build --ignore-keys --arch v0 --program-name test_swap
+          anchor build --ignore-keys --arch v0 --program-name collateralized_lending
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
