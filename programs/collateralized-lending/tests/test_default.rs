@@ -8,6 +8,30 @@ use LoanStateBytes::*;
 use RecoveryActor::*;
 
 #[test]
+fn req_27_req_44_req_54_settlement_rejects_unknown_account_versions() {
+    let mut fx = RecoveryFixture::new(Active, FEE);
+    time(&mut fx, 1);
+    let mark_ix = mark(&fx, fx.admin.pubkey());
+    execute(&mut fx, Outsider, mark_ix).unwrap();
+    inventory(&mut fx, SALE);
+    price(&mut fx, ORACLE_PRICE, ORACLE_PRICE);
+    for address in [fx.ids.market, fx.ids.oracle, fx.loan, fx.ids.venue] {
+        let original = fx.svm.get_account(&address).unwrap();
+        let mut unknown = original.clone();
+        unknown.data[8] = 2;
+        fx.svm.set_account(address, unknown).unwrap();
+        let before = snapshot(&fx);
+        let ix = settle(&fx, fx.lender.pubkey(), 0);
+        assert!(
+            execute(&mut fx, Lender, ix).is_err(),
+            "accepted unknown version at {address}"
+        );
+        assert_eq!(snapshot(&fx), before);
+        fx.svm.set_account(address, original).unwrap();
+    }
+}
+
+#[test]
 fn req_20_req_40_permissionless_default_uses_strict_maturity_without_tokens_or_oracle() {
     let mut fx = RecoveryFixture::new(Active, FEE);
     let caller = Keypair::new();

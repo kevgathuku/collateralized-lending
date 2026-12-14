@@ -246,6 +246,7 @@ pub struct SetPrice<'info> {
     #[account(
         mut,
         has_one = operator @ ErrorCode::Unauthorized,
+        constraint = venue.schema_version == 1 @ ErrorCode::InvalidAccount,
     )]
     pub venue: Account<'info, TestVenue>,
 }
@@ -257,6 +258,7 @@ pub struct Swap<'info> {
     #[account(
         seeds = [VENUE_SEED, &venue.venue_id.to_le_bytes()],
         bump = venue.bump,
+        constraint = venue.schema_version == 1 @ ErrorCode::InvalidAccount,
         has_one = collateral_mint,
         has_one = usdc_mint,
         has_one = collateral_token_program,

@@ -67,57 +67,9 @@ impl<'a> Position<'a> {
 
     pub fn originate(profile: &'a Profile, chain: &mut Chain, draw: bool) -> Self {
         let position = Self::new(profile, profile.market(chain).request_seq);
+        position.fund(chain);
         let p = &position;
         let ids = profile.ids;
-        println!("request_id={} loan={}", p.id, p.loan);
-        profile.price(chain, INITIAL_PRICE);
-        chain.send(
-            "create request",
-            &[&profile.borrower],
-            &[create_request_ix(
-                ids,
-                p.borrower,
-                p.id,
-                TERMS.collateral_amount,
-                TERMS.principal,
-                TERMS.term_rate_bps,
-                TERMS.duration_seconds,
-            )],
-        );
-        chain.send(
-            "accept and deposit",
-            &[&profile.borrower],
-            &[accept_and_deposit_ix(
-                ids,
-                p.borrower,
-                p.request,
-                p.loan,
-                p.collateral,
-                p.authority,
-                p.borrower_collateral,
-                &TERMS,
-            )],
-        );
-        let receipt_ata = ata_address(&p.lender, &p.receipt, &CLASSIC_TOKEN_PROGRAM);
-        chain.send(
-            "fund loan",
-            &[&profile.lender],
-            &[fund_loan_ix(
-                ids,
-                p.lender,
-                p.request,
-                p.loan,
-                p.collateral,
-                p.authority,
-                p.usdc,
-                p.lender_usdc,
-                p.receipt,
-                receipt_ata,
-                &TERMS,
-            )],
-        );
-        assert_eq!(balance(chain, receipt_ata), 1);
-        assert_eq!(p.state(chain).state, LoanState::Funded);
         if draw {
             let before = balance(chain, p.borrower_usdc);
             chain.send(
@@ -142,13 +94,93 @@ impl<'a> Position<'a> {
         position
     }
 
-    pub fn state(&self, chain: &Chain) -> Loan {
+    pub fn fund(&self, chain: &mut Chain) {
+        let p = self;
+        let profile = self.profile;
+        let ids = profile.ids;
+        println!("request_id={} loan={}", p.id, p.loan);
+        if p.has_loan(chain) && p.read_loan(chain).state == LoanState::Funded {
+            return;
+        }
+        profile.price(chain, INITIAL_PRICE);
+        if chain.account(p.request).is_none() {
+            assert_eq!(
+                profile.market(chain).request_seq,
+                p.id,
+                "pending request no longer available"
+            );
+            chain.send(
+                "create request",
+                &[&profile.borrower],
+                &[create_request_ix(
+                    ids,
+                    p.borrower,
+                    p.id,
+                    TERMS.collateral_amount,
+                    TERMS.principal,
+                    TERMS.term_rate_bps,
+                    TERMS.duration_seconds,
+                )],
+            );
+        }
+        if !p.has_loan(chain) {
+            chain.send(
+                "accept and deposit",
+                &[&profile.borrower],
+                &[accept_and_deposit_ix(
+                    ids,
+                    p.borrower,
+                    p.request,
+                    p.loan,
+                    p.collateral,
+                    p.authority,
+                    p.borrower_collateral,
+                    &TERMS,
+                )],
+            );
+        }
+        assert_eq!(p.read_loan(chain).state, LoanState::Accepted);
+        let receipt_ata = ata_address(&p.lender, &p.receipt, &CLASSIC_TOKEN_PROGRAM);
+        chain.send(
+            "fund loan",
+            &[&profile.lender],
+            &[fund_loan_ix(
+                ids,
+                p.lender,
+                p.request,
+                p.loan,
+                p.collateral,
+                p.authority,
+                p.usdc,
+                p.lender_usdc,
+                p.receipt,
+                receipt_ata,
+                &TERMS,
+            )],
+        );
+        assert_eq!(balance(chain, receipt_ata), 1);
+        assert_eq!(p.state(chain).state, LoanState::Funded);
+    }
+
+    fn has_loan(&self, chain: &Chain) -> bool {
+        chain
+            .account(self.loan)
+            .is_some_and(|account| account.owner == LENDING_ID)
+    }
+
+    fn read_loan(&self, chain: &Chain) -> Loan {
         let account = chain.account(self.loan).expect("loan exists");
         assert_eq!(account.owner, LENDING_ID);
         let loan = Loan::try_deserialize(&mut account.data.as_slice()).unwrap();
         assert_eq!(loan.borrower, self.borrower);
-        assert_eq!(loan.original_lender, Some(self.lender));
+
         assert_eq!(loan.terms, TERMS);
+        loan
+    }
+
+    pub fn state(&self, chain: &Chain) -> Loan {
+        let loan = self.read_loan(chain);
+        assert_eq!(loan.original_lender, Some(self.lender));
         loan
     }
 
@@ -223,6 +255,16 @@ impl<'a> Position<'a> {
     }
 
     pub fn refund(&self, chain: &mut Chain) {
+        if [self.request, self.loan, self.collateral, self.usdc]
+            .into_iter()
+            .all(|address| chain.account(address).is_none())
+            && chain.account(self.receipt).is_some()
+        {
+            return;
+        }
+        if !self.has_loan(chain) || self.read_loan(chain).state == LoanState::Accepted {
+            self.fund(chain);
+        }
         let loan = self.state(chain);
         if loan.state == LoanState::Funded {
             let deadline = loan.draw_deadline.unwrap();

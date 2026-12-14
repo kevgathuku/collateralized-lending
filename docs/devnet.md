@@ -30,11 +30,21 @@ scripts/devnet.sh refund demo
 - `run` also funds a third loan without drawing it down and records its request ID and refund deadline. `refund` uses that ID to return the principal to the original lender and collateral to the borrower, then closes the records. The fixed 24-hour drawdown window uses chain time. If called early, the command prints the eligibility timestamp and the pending refund remains available.
 - The profile writes public configuration and derived addresses to `manifest.json`, transaction signatures and scenario outcomes to `runtime.log`, and the undrawn request ID to `pending-refund.txt`. A timeout can follow a successful submission. Check the logged signature and loan address before retrying a failed run.
 
+## Preview a quote
+
+The quote reads the deployed market, oracle, and chain clock without signing or sending a transaction. The first two amounts use six-decimal base units, followed by the whole-term rate in basis points and duration in seconds. This example quotes 100 Mock USDC against 100 Mock SPCX at 1% for 60 seconds.
+
+```bash
+scripts/devnet.sh quote demo 100000000 100000000 100 60
+```
+
+The preview prints the exact terms and eligible principal in base units. The configured publisher must refresh an expired observation before a quote can succeed.
+
 ## Runtime verification
 
 | Environment | Result |
 | --- | --- |
-| LiteSVM with generated profile identities and SBF v0 | The generated sBPF v3 demo passed setup, repeated setup, repayment and claim, default sale and surplus, sweep, refund and cleanup. The local test advances the LiteSVM clock to reach maturity and the refund deadline. |
+| LiteSVM with generated profile identities and sBPF v3 | The generated sBPF v3 demo passed setup, repeated setup, repayment and claim, default sale and surplus, sweep, refund and cleanup. The local test advances the LiteSVM clock to reach maturity and the refund deadline. |
 | Public devnet, 2026-12-14 | Both sBPF v3 programs deployed on Agave 4.5.0. Repayment, default liquidation, lender and borrower claims, sweep, and cleanup passed. The undrawn refund is funded and eligible at 2026-12-15 15:51:07 UTC. |
 
 See the [devnet demo walkthrough](devnet-demo.md) for confirmed transactions and expected balance changes.

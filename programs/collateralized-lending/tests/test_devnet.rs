@@ -62,7 +62,7 @@ fn req_22_req_46_devnet_generates_isolated_profile_keys() {
 }
 
 #[test]
-fn req_18_req_25_req_26_req_30_req_42_local_profile() {
+fn req_18_req_25_req_26_req_27_req_30_req_42_req_52_local_profile() {
     let path = env::var("BOOTSTRAP_KEYPAIR_PATH")
         .expect("set the bootstrap keypair for the local SBF build");
     let operator = read_keypair_file(path).unwrap();
@@ -100,11 +100,61 @@ fn req_18_req_25_req_26_req_30_req_42_local_profile() {
         local_key("mock-usdc"),
     );
     profile.setup(&mut chain);
+    let (terms, limit) = profile::quote(
+        &chain,
+        LENDING_ID,
+        profile.ids.market,
+        100_000_000,
+        100_000_000,
+        100,
+        60,
+    )
+    .unwrap();
+    assert_eq!(terms.repayment_total, 101_500_000);
+    assert_eq!(limit, 5_625_000_000);
+    let now = chain.now();
+    chain.advance_to(now + 300);
+    assert!(profile::quote(
+        &chain,
+        LENDING_ID,
+        profile.ids.market,
+        100_000_000,
+        100_000_000,
+        100,
+        60
+    )
+    .is_ok());
+    chain.advance_to(now + 301);
+    assert!(profile::quote(
+        &chain,
+        LENDING_ID,
+        profile.ids.market,
+        100_000_000,
+        100_000_000,
+        100,
+        60
+    )
+    .is_err());
     profile.setup(&mut chain);
+    {
+        use common::loans::{loan_pdas, request_pda};
+        let (request, _) = request_pda(profile.ids.market, 0);
+        let (loan, _, _, _, collateral, _, usdc, _, receipt, _) = loan_pdas(request);
+        let operator = profile.operator.pubkey();
+        let instructions = [loan, collateral, usdc, receipt].map(|address| {
+            solana_system_interface::instruction::transfer(&operator, &address, chain.rent(0))
+        });
+        chain.send(
+            "prefund empty derived accounts",
+            &[&profile.operator],
+            &instructions,
+        );
+    }
     Position::originate(&profile, &mut chain, true).repay(&mut chain);
     Position::originate(&profile, &mut chain, true).liquidate(&mut chain);
     let funded = Position::originate(&profile, &mut chain, false);
     chain.advance_to(funded.state(&chain).draw_deadline.unwrap());
+    funded.refund(&mut chain);
     funded.refund(&mut chain);
 }
 
@@ -113,6 +163,44 @@ fn req_18_req_25_req_26_req_30_req_42_local_profile() {
 fn req_18_req_22_req_25_req_26_req_30_req_42_live_devnet_profile() {
     let action = env::var("DEVNET_ACTION").unwrap();
     let dir = PathBuf::from(env::var("DEVNET_PROFILE").unwrap());
+    if action == "quote" {
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(dir.join("manifest.json")).expect("deploy profile first"),
+        )
+        .unwrap();
+        let genesis = chain::GENESIS;
+        let url = env::var("DEVNET_RPC_URL").unwrap();
+        assert_eq!(Chain::rpc(&url, "getGenesisHash", json!([])), genesis);
+        assert_eq!(manifest["genesis_hash"], genesis);
+        let args = env::var("DEVNET_QUOTE_ARGS").unwrap();
+        let inputs: Vec<u64> = args
+            .split_whitespace()
+            .map(|arg| arg.parse().expect("quote inputs must be unsigned integers"))
+            .collect();
+        let [collateral, principal, rate, duration] = inputs.as_slice() else {
+            panic!("expected collateral, principal, term rate and duration");
+        };
+        let (terms, limit) = profile::quote(
+            &Chain::Devnet(url),
+            manifest["programs"]["lending"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            manifest["market"]["address"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            *collateral,
+            *principal,
+            (*rate).try_into().expect("term rate exceeds u16"),
+            *duration,
+        )
+        .expect("quote rejected");
+        println!("{terms:#?}\neligible_principal_base_units: {limit}");
+        return;
+    }
     let key = |role| read_keypair_file(dir.join(format!("{role}.json"))).unwrap();
     let profile = Profile::new(
         key("operator"),
@@ -182,9 +270,12 @@ fn req_18_req_22_req_25_req_26_req_30_req_42_live_devnet_profile() {
             println!("repay, lender claim and cleanup passed");
             Position::originate(&profile, &mut chain, true).liquidate(&mut chain);
             println!("default, sale, independent claims, sweep and cleanup passed");
-            let funded = Position::originate(&profile, &mut chain, false);
+            let funded = Position::new(&profile, profile.market(&chain).request_seq);
+            let temporary = pending.with_extension("tmp");
+            fs::write(&temporary, format!("{}\n", funded.id)).unwrap();
+            fs::rename(temporary, &pending).unwrap();
+            funded.fund(&mut chain);
             let deadline = funded.state(&chain).draw_deadline.unwrap();
-            fs::write(&pending, format!("{}\n", funded.id)).unwrap();
             println!(
                 "refund pending: request={} eligible at chain Unix time {deadline}",
                 funded.id

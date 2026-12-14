@@ -17,11 +17,14 @@ use crate::{
 #[derive(Accounts)]
 pub struct MarkDefault<'info> {
     pub caller: Signer<'info>,
-    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump)]
+    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
+    )]
     pub market: Box<Account<'info, Market>>,
     #[account(
         mut, seeds = [LOAN_SEED, loan.request.as_ref()], bump = loan.bump,
-        has_one = market @ ErrorCode::InvalidAccount
+        has_one = market @ ErrorCode::InvalidAccount,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub loan: Box<Account<'info, Loan>>,
 }
@@ -40,7 +43,8 @@ pub struct SettleDefault<'info> {
     #[account(
         address = custody.market.oracle @ ErrorCode::OracleUnavailable,
         seeds = [ORACLE_SEED, custody.market.key().as_ref()], bump = oracle.bump,
-        constraint = oracle.publisher == custody.market.oracle_publisher @ ErrorCode::OracleUnavailable
+        constraint = oracle.publisher == custody.market.oracle_publisher @ ErrorCode::OracleUnavailable,
+        constraint = oracle.schema_version == ORACLE_SCHEMA_VERSION @ ErrorCode::OracleUnavailable
     )]
     pub oracle: Box<Account<'info, TestOracle>>,
     /// CHECK: address, seeds, token program, mint and authority are checked before the swap.
@@ -69,6 +73,7 @@ pub struct SettleDefault<'info> {
         constraint = venue.usdc_mint == custody.usdc_mint.key() @ ErrorCode::InvalidVenue,
         has_one = collateral_token_program @ ErrorCode::InvalidVenue,
         constraint = venue.usdc_token_program == custody.usdc_token_program.key() @ ErrorCode::InvalidVenue,
+        constraint = venue.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub venue: Box<Account<'info, TestVenue>>,
     /// CHECK: TestVenue's address-only signing PDA.
@@ -239,12 +244,15 @@ pub fn handle_settle_default(accounts: &mut SettleDefault, min_proceeds: u64) ->
 pub struct CloseResolved<'info> {
     #[account(mut)]
     pub caller: Signer<'info>,
-    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump)]
+    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
+    )]
     pub market: Box<Account<'info, Market>>,
     #[account(
         mut, seeds = [REQUEST_SEED, market.key().as_ref(), &request.request_id.to_le_bytes()],
         bump = request.bump, has_one = market @ ErrorCode::InvalidAccount,
-        close = request_rent_payer
+        close = request_rent_payer,
+        constraint = request.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub request: Box<Account<'info, LoanRequest>>,
     /// CHECK: recorded rent payer, which need not sign.
@@ -253,7 +261,9 @@ pub struct CloseResolved<'info> {
     pub system_program: Program<'info, System>,
     pub associated_token_program: Program<'info, associated_token::AssociatedToken>,
     /// Loan and collateral custody accounts are omitted for cancelled drafts.
-    #[account(mut)]
+    #[account(mut,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
+    )]
     pub loan: Option<Box<Account<'info, Loan>>>,
     /// CHECK: checked against the recorded loan rent payer.
     #[account(mut)]

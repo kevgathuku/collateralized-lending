@@ -258,6 +258,7 @@ pub struct InitMarket<'info> {
     /// CHECK: compared against the pinned test-swap program ID and must be
     /// executable; the venue account below is owner-checked by Anchor.
     pub test_swap_program: UncheckedAccount<'info>,
+    #[account(constraint = test_venue.schema_version == 1 @ ErrorCode::InvalidAccount)]
     pub test_venue: Account<'info, test_swap::TestVenue>,
     /// CHECK: PDA re-derived from the venue; must equal the venue authority.
     pub test_venue_authority: UncheckedAccount<'info>,
@@ -275,7 +276,8 @@ pub struct SetMarketParams<'info> {
         mut,
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
         bump = market.bump,
-        has_one = admin @ ErrorCode::Unauthorized
+        has_one = admin @ ErrorCode::Unauthorized,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Account<'info, Market>,
 }
@@ -286,13 +288,15 @@ pub struct RefreshOracle<'info> {
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
         bump = market.bump,
-        has_one = oracle_publisher @ ErrorCode::Unauthorized
+        has_one = oracle_publisher @ ErrorCode::Unauthorized,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Account<'info, Market>,
     #[account(
         mut,
         seeds = [ORACLE_SEED, market.key().as_ref()],
-        bump = oracle.bump
+        bump = oracle.bump,
+        constraint = oracle.schema_version == ORACLE_SCHEMA_VERSION @ ErrorCode::OracleUnavailable
     )]
     pub oracle: Account<'info, TestOracle>,
 }

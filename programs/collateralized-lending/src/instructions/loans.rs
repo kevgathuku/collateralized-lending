@@ -33,6 +33,47 @@ fn create_pda_account<'info>(
     let lamports = Rent::get()?.minimum_balance(space);
     let program_key = *system_program.key;
     let seeds = [signer_seeds];
+    if new_account.lamports() > 0 {
+        require_keys_eq!(
+            *new_account.owner,
+            system_program::ID,
+            ErrorCode::InvalidAccount
+        );
+        require!(new_account.data_is_empty(), ErrorCode::InvalidAccount);
+        let shortfall = lamports.saturating_sub(new_account.lamports());
+        if shortfall > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    program_key,
+                    system_program::Transfer {
+                        from: payer.clone(),
+                        to: new_account.clone(),
+                    },
+                ),
+                shortfall,
+            )?;
+        }
+        system_program::allocate(
+            CpiContext::new_with_signer(
+                program_key,
+                system_program::Allocate {
+                    account_to_allocate: new_account.clone(),
+                },
+                &seeds,
+            ),
+            space as u64,
+        )?;
+        return system_program::assign(
+            CpiContext::new_with_signer(
+                program_key,
+                system_program::Assign {
+                    account_to_assign: new_account.clone(),
+                },
+                &seeds,
+            ),
+            owner,
+        );
+    }
     let cpi = CpiContext::new_with_signer(
         program_key,
         system_program::CreateAccount {
@@ -1002,7 +1043,8 @@ pub struct CreateRequest<'info> {
     #[account(
         mut,
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
-        bump = market.bump
+        bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Account<'info, Market>,
     #[account(
@@ -1034,7 +1076,8 @@ pub struct AcceptAndDeposit<'info> {
     pub borrower: Signer<'info>,
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
-        bump = market.bump
+        bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Account<'info, Market>,
     #[account(
@@ -1048,7 +1091,8 @@ pub struct AcceptAndDeposit<'info> {
     #[account(
         mut,
         seeds = [REQUEST_SEED, market.key().as_ref(), &request.request_id.to_le_bytes()],
-        bump = request.bump
+        bump = request.bump,
+        constraint = request.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub request: Account<'info, LoanRequest>,
     /// CHECK: created by this handler; address verified against the loan
@@ -1081,20 +1125,24 @@ pub struct CloseRequest<'info> {
     pub borrower: Signer<'info>,
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
-        bump = market.bump
+        bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Account<'info, Market>,
     #[account(
         mut,
         seeds = [REQUEST_SEED, market.key().as_ref(), &request.request_id.to_le_bytes()],
-        bump = request.bump
+        bump = request.bump,
+        constraint = request.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub request: Account<'info, LoanRequest>,
     pub system_program: Program<'info, System>,
     pub associated_token_program: Program<'info, associated_token::AssociatedToken>,
     /// Accepted branch only: the resolved loan. Must be absent for drafts.
     /// Optional accounts trail so drafts can omit them.
-    #[account(mut)]
+    #[account(mut,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
+    )]
     pub loan: Option<Account<'info, Loan>>,
     /// CHECK: accepted branch only; verified against the stored loan.
     #[account(mut)]
@@ -1114,7 +1162,8 @@ pub struct FundLoan<'info> {
     pub lender: Signer<'info>,
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
-        bump = market.bump
+        bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Box<Account<'info, Market>>,
     #[account(
@@ -1127,13 +1176,15 @@ pub struct FundLoan<'info> {
     pub oracle: Box<Account<'info, TestOracle>>,
     #[account(
         seeds = [REQUEST_SEED, market.key().as_ref(), &request.request_id.to_le_bytes()],
-        bump = request.bump
+        bump = request.bump,
+        constraint = request.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub request: Box<Account<'info, LoanRequest>>,
     #[account(
         mut,
         seeds = [LOAN_SEED, request.key().as_ref()],
-        bump = loan.bump
+        bump = loan.bump,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub loan: Box<Account<'info, Loan>>,
     /// CHECK: custody verified by the handler (program, shape, mint, authority).
@@ -1170,7 +1221,8 @@ pub struct DrawDown<'info> {
     pub borrower: Signer<'info>,
     #[account(
         seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
-        bump = market.bump
+        bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
     )]
     pub market: Box<Account<'info, Market>>,
     #[account(
@@ -1184,7 +1236,8 @@ pub struct DrawDown<'info> {
     #[account(
         mut,
         seeds = [LOAN_SEED, loan.request.as_ref()],
-        bump = loan.bump
+        bump = loan.bump,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub loan: Box<Account<'info, Loan>>,
     /// CHECK: custody verified by the handler (program, shape, mint, authority).
@@ -1394,11 +1447,14 @@ pub(super) fn transfer_exact<'info>(
 pub struct RecoveryUsdc<'info> {
     #[account(mut)]
     pub actor: Signer<'info>,
-    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump)]
+    #[account(seeds = [MARKET_SEED, &market.market_id.to_le_bytes()], bump = market.bump,
+        constraint = market.schema_version == MARKET_SCHEMA_VERSION @ ErrorCode::InvalidAccount
+    )]
     pub market: Box<Account<'info, Market>>,
     #[account(
         mut, seeds = [LOAN_SEED, loan.request.as_ref()], bump = loan.bump,
-        has_one = market @ ErrorCode::InvalidAccount
+        has_one = market @ ErrorCode::InvalidAccount,
+        constraint = loan.schema_version == 1 @ ErrorCode::InvalidAccount
     )]
     pub loan: Box<Account<'info, Loan>>,
     #[account(

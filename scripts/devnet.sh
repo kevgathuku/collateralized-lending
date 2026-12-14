@@ -5,16 +5,23 @@ cd "$(dirname "$0")/.."
 
 usage() {
     echo 'Usage: scripts/devnet.sh {keys|build|local-test|deploy|run|refund} [profile-name]' >&2
+    echo '       scripts/devnet.sh quote <profile-name> <collateral-units> <principal-units> <term-rate-bps> <duration-seconds>' >&2
     exit 2
 }
 
 action=${1:-}
 name=${2:-default}
-[[ $# -le 2 && "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || usage
+[[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || usage
+if [[ "$action" == quote ]]; then
+    [[ $# == 6 ]] || usage
+    export DEVNET_QUOTE_ARGS="$3 $4 $5 $6"
+else
+    [[ $# -le 2 ]] || usage
+fi
 
 # Without a profile, exercise the CI artifacts and bootstrap key.
 if [[ "$action" == local-test && $# == 1 ]]; then
-    exec cargo test --locked -p collateralized-lending --test test_devnet -- --exact req_18_req_25_req_26_req_30_req_42_local_profile
+    exec cargo test --locked -p collateralized-lending --test test_devnet -- --exact req_18_req_25_req_26_req_27_req_30_req_42_req_52_local_profile
 fi
 
 profile="$PWD/tmp/devnet/$name"
@@ -31,12 +38,27 @@ case "$action" in
         done
         exit
         ;;
-    build|local-test|deploy|run|refund) ;;
+    build|local-test|deploy|run|refund|quote) ;;
     *) usage ;;
 esac
 
 export DEVNET_PROFILE="$profile"
 export DEVNET_RPC_URL=${DEVNET_RPC_URL:-https://api.devnet.solana.com}
+run_profile() {
+    if [[ "$1" == quote ]]; then
+        DEVNET_ACTION=quote cargo test --locked -p collateralized-lending --test test_devnet -- \
+            --ignored --nocapture --exact req_18_req_22_req_25_req_26_req_30_req_42_live_devnet_profile
+        return
+    fi
+    DEVNET_ACTION="$1" cargo test --locked -p collateralized-lending --test test_devnet -- \
+        --ignored --nocapture --exact req_18_req_22_req_25_req_26_req_30_req_42_live_devnet_profile \
+        2>&1 | tee -a "$profile/runtime.log"
+}
+
+if [[ "$action" == quote ]]; then
+    run_profile quote
+    exit
+fi
 export BOOTSTRAP_KEYPAIR_PATH="$profile/operator.json"
 export BOOTSTRAP_AUTHORITY
 BOOTSTRAP_AUTHORITY=$(solana-keygen pubkey "$BOOTSTRAP_KEYPAIR_PATH")
@@ -45,7 +67,7 @@ LENDING_PROGRAM_ID=$(solana-keygen pubkey "$profile/lending-program.json")
 TEST_SWAP_PROGRAM_ID=$(solana-keygen pubkey "$profile/swap-program.json")
 
 if [[ "$action" == local-test ]]; then
-    exec cargo test --locked -p collateralized-lending --test test_devnet -- --exact req_18_req_25_req_26_req_30_req_42_local_profile
+    exec cargo test --locked -p collateralized-lending --test test_devnet -- --exact req_18_req_25_req_26_req_27_req_30_req_42_req_52_local_profile
 fi
 
 if [[ "$action" != build ]]; then
@@ -57,11 +79,6 @@ if [[ "$action" != build ]]; then
     }
 fi
 
-run_profile() {
-    DEVNET_ACTION="$1" cargo test --locked -p collateralized-lending --test test_devnet -- \
-        --ignored --nocapture --exact req_18_req_22_req_25_req_26_req_30_req_42_live_devnet_profile \
-        2>&1 | tee -a "$profile/runtime.log"
-}
 
 if [[ "$action" == build || "$action" == deploy ]]; then
     [[ "$(solana --version)" == "solana-cli 4.1.2 "* ]] || {

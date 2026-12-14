@@ -357,3 +357,70 @@ pub fn write(key: Pubkey) -> AccountMeta {
 pub fn system_accounts() -> [AccountMeta; 2] {
     [read(system_program::ID), read(associated_token::ID)]
 }
+
+pub fn quote(
+    chain: &Chain,
+    program: Pubkey,
+    market_address: Pubkey,
+    collateral: u64,
+    principal: u64,
+    rate: u16,
+    duration: u64,
+) -> anchor_lang::Result<(collateralized_lending::TermsV1, u64)> {
+    use anchor_lang::{error, require, require_keys_eq};
+    use collateralized_lending::{
+        buffered_value, current_price, eligible_limit, ltv_limit, quote_terms, raw_value,
+        ErrorCode, QuoteBounds, MARKET_SCHEMA_VERSION, ORACLE_SCHEMA_VERSION,
+    };
+    let market = chain
+        .account(market_address)
+        .ok_or(error!(ErrorCode::InvalidAccount))?;
+    require_keys_eq!(market.owner, program, ErrorCode::InvalidAccount);
+    let market = Market::try_deserialize(&mut market.data.as_slice())?;
+    require!(
+        market.schema_version == MARKET_SCHEMA_VERSION,
+        ErrorCode::InvalidAccount
+    );
+    let oracle = chain
+        .account(market.oracle)
+        .ok_or(error!(ErrorCode::OracleUnavailable))?;
+    require_keys_eq!(oracle.owner, program, ErrorCode::OracleUnavailable);
+    let oracle = TestOracle::try_deserialize(&mut oracle.data.as_slice())?;
+    require!(
+        oracle.schema_version == ORACLE_SCHEMA_VERSION,
+        ErrorCode::OracleUnavailable
+    );
+    require_keys_eq!(
+        oracle.publisher,
+        market.oracle_publisher,
+        ErrorCode::OracleUnavailable
+    );
+    let price = current_price(&market_address, &market, &oracle, chain.now())?;
+    require!(
+        collateral <= market.limits.max_collateral,
+        ErrorCode::InvalidAmount
+    );
+    let terms = quote_terms(
+        &QuoteBounds {
+            min_principal: market.limits.min_principal,
+            max_principal: market.limits.max_principal,
+            min_duration_seconds: market.limits.min_duration_seconds,
+            max_duration_seconds: market.limits.max_duration_seconds,
+            max_term_rate_bps: market.limits.max_term_rate_bps,
+        },
+        collateral,
+        principal,
+        price,
+        market.volatility_buffer_bps,
+        market.max_ltv_bps,
+        rate,
+        market.fee_bps,
+        duration,
+    )?;
+    let buffered = buffered_value(raw_value(collateral, price)?, market.volatility_buffer_bps)?;
+    let limit = eligible_limit(
+        ltv_limit(buffered, market.max_ltv_bps)?,
+        market.limits.max_principal,
+    );
+    Ok((terms, limit))
+}

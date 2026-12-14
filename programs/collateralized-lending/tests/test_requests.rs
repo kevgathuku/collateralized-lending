@@ -612,6 +612,29 @@ fn req_15_req_36_close_request_rejects_wrong_borrower_and_funded_loans() {
 }
 
 #[test]
+fn req_44_req_60_create_request_rejects_unknown_market_version() {
+    let mut fx = setup();
+    let ids = fx.ids;
+    let mut market = fx.fx.svm.get_account(&ids.market).unwrap();
+    market.data[8] = 2;
+    fx.fx.svm.set_account(ids.market, market.clone()).unwrap();
+    let borrower = fx.borrower.pubkey();
+    let result = send(
+        &mut fx.fx.svm,
+        &fx.borrower,
+        &[&fx.borrower],
+        create_request_ix(ids, borrower, 0, 100_000_000, 1_000_000, 100, 3600),
+    );
+    assert!(result.is_err(), "unknown market version accepted");
+    assert_eq!(fx.fx.svm.get_account(&ids.market).unwrap(), market);
+    assert!(fx
+        .fx
+        .svm
+        .get_account(&request_pda(ids.market, 0).0)
+        .is_none());
+}
+
+#[test]
 fn req_27_req_44_create_request_rejects_unpinned_or_unknown_version_oracle() {
     let mut fx = setup();
     let ids = fx.ids;
