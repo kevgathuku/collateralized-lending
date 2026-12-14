@@ -4,7 +4,7 @@ This profile uses six-decimal Mock SPCX under Token-2022 and six-decimal Mock US
 
 ## Build and rehearse
 
-Use Rust 1.98.1, Solana CLI 4.1.2, cargo-build-sbf 4.1.0, and platform-tools v1.57 with SBF Rust 1.95.0. The profile builds SBF v0 for public devnet and LiteSVM 0.16.0. The live runner also uses Bash, curl, and Python 3.
+Use Rust 1.98.1, Solana CLI 4.1.2, cargo-build-sbf 4.1.0, and platform-tools v1.57 with SBF Rust 1.95.0. The deployment profile builds sBPF v3 for public devnet. The workspace CI builds sBPF v0 for the existing LiteSVM 0.16.0 fixtures. See the [Solana sBPF v3 rollout](https://solana.com/es/upgrades/sbpfv3-programs). The live runner also uses Bash, curl, and Python 3.
 
 ```bash
 scripts/devnet.sh keys demo
@@ -16,7 +16,7 @@ The first command prints public addresses and creates seven keypairs in `tmp/dev
 
 ## Deploy and run
 
-Fund the printed operator address with devnet SOL for program account and temporary loader buffer rent, transaction fees, and test account rent. The runner funds the borrower and lender from that wallet. Use one runner per profile. Commands default to `https://api.devnet.solana.com`. Set `DEVNET_RPC_URL` to use another devnet endpoint. Live commands verify genesis `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` before sending transactions.
+Airdrop devnet SOL to the printed operator address for the same profile name you pass to the runner. The operator pays program and loader-buffer rent and tops up the borrower and lender to 0.1 SOL for test fees and rent. The program and mock mint keypairs need no airdrop. An existing lender balance can be used as-is. Use one runner per profile. Commands default to `https://api.devnet.solana.com`. Set `DEVNET_RPC_URL` to use another devnet endpoint. Live commands verify genesis `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` before sending transactions.
 
 ```bash
 scripts/devnet.sh deploy demo
@@ -34,7 +34,9 @@ scripts/devnet.sh refund demo
 
 | Environment | Result |
 | --- | --- |
-| LiteSVM with generated profile identities and SBF v0 | Setup, repeated setup, repayment and claim, default sale and surplus, sweep, refund and cleanup passed. The local test advances the LiteSVM clock to reach maturity and the refund deadline. |
-| Public devnet, 2026-12-14 | Genesis verified and RPC reported Agave 4.5.0. Both faucet requests were rejected and the operator balance was 0 SOL. Deployment and live scenario transactions remain unverified. |
+| LiteSVM with generated profile identities and SBF v0 | The generated sBPF v3 demo passed setup, repeated setup, repayment and claim, default sale and surplus, sweep, refund and cleanup. The local test advances the LiteSVM clock to reach maturity and the refund deadline. |
+| Public devnet, 2026-12-14 | Both sBPF v3 programs deployed on Agave 4.5.0. Repayment, default liquidation, lender and borrower claims, sweep, and cleanup passed. The undrawn refund is funded and eligible at 2026-12-15 15:51:07 UTC. |
+
+See the [devnet demo walkthrough](devnet-demo.md) for confirmed transactions and expected balance changes.
 
 The runtime results apply to the controlled mock profile. Actual SPCX, production price feeds and Jupiter remain outside this milestone. See the [program specification](../spec/Program_Specification.md) for the approved rules and [Solana’s cluster documentation](https://solana.com/developers/docs/references/clusters) for devnet RPC and faucet information.

@@ -71,6 +71,17 @@ fn req_18_req_25_req_26_req_30_req_42_local_profile() {
         Some(dir) => fs::read(PathBuf::from(dir).join(format!("sbf/{program}.so"))).unwrap(),
         None => artifact(program),
     };
+    if env::var_os("DEVNET_PROFILE").is_some() {
+        for program in ["test_swap", "collateralized_lending"] {
+            let elf = bytes(program);
+            assert_eq!(&elf[..4], b"\x7fELF", "{program} must be an ELF");
+            let flags = u32::from_le_bytes(elf[48..52].try_into().unwrap());
+            assert_eq!(
+                flags, 3,
+                "{program} must use sBPF v3 for deployment on devnet"
+            );
+        }
+    }
     svm.add_program(LENDING_ID, &bytes("collateralized_lending"))
         .expect("load lending SBF v0");
     svm.add_program(test_swap::ID, &bytes("test_swap"))

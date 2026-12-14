@@ -318,7 +318,7 @@ impl Profile {
         json!({
             "cluster": "devnet", "genesis_hash": super::chain::GENESIS, "rpc_runtime": runtime,
             "toolchain": {"rust":"1.98.1","agave_cli":"4.1.2","cargo_build_sbf":"4.1.0",
-                "platform_tools":"v1.57","sbf_rust":"1.95.0","sbf_arch":"v0","litesvm":"0.16.0"},
+                "platform_tools":"v1.57","sbf_rust":"1.95.0","sbf_arch":"v3","litesvm":"0.16.0"},
             "programs": {"lending": LENDING_ID.to_string(), "test_swap": test_swap::ID.to_string()},
             "roles": {"bootstrap_admin_mock_issuer_oracle_publisher_venue_operator_treasury": self.operator.pubkey().to_string(),
                 "borrower": self.borrower.pubkey().to_string(), "lender": self.lender.pubkey().to_string()},

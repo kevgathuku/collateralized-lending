@@ -74,7 +74,7 @@ if [[ "$action" == build || "$action" == deploy ]]; then
     }
     mkdir -p "$profile/sbf"
     for program in test-swap collateralized-lending; do
-        cargo build-sbf --manifest-path "programs/$program/Cargo.toml" --arch v0 \
+        cargo build-sbf --manifest-path "programs/$program/Cargo.toml" --arch v3 \
             --tools-version v1.57 --sbf-out-dir "$profile/sbf" -- --locked
     done
     [[ "$action" == deploy ]] || exit 0
@@ -90,7 +90,7 @@ if [[ "$action" == build || "$action" == deploy ]]; then
                 echo "Fund the profile's operator with devnet SOL before deploying: $BOOTSTRAP_AUTHORITY" >&2
                 exit 1
             }
-            "${solana_cmd[@]}" program deploy --use-rpc --program-id "$key" "$binary"
+            "${solana_cmd[@]}" program deploy --use-tpu-client --program-id "$key" "$binary"
             "${solana_cmd[@]}" program dump "$address" "$profile/$program.on-chain.so"
         fi
         python3 - "$binary" "$profile/$program.on-chain.so" <<'PY'
